@@ -2,11 +2,11 @@ import logging
 import re
 import threading
 
-from PySide6.QtCore import QObject, Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import (QGridLayout, QHBoxLayout, QLabel, QVBoxLayout,
                                QWidget)
 
+from solar_dialog import SolarDetailsDialog
 from solar_provider import SolarProvider
 
 log = logging.getLogger(__name__)
@@ -25,8 +25,6 @@ class SolarDashboard(QWidget):
     immagine, quindi il pannello si adatta da solo alla larghezza del dock.
     """
 
-    SITE_URL = "https://www.hamqsl.com/solar.html"
-
     # (etichetta, campo di SolarData) — i valori principali
     METRICS = (
         ("SFI", "sfi"),
@@ -43,10 +41,11 @@ class SolarDashboard(QWidget):
         self._busy = False
         self._last = None
         self._value_labels = {}
+        self._dialog = None
 
         self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip("Indici di propagazione N0NBH — hamqsl.com "
-                        "(clicca per aprire il sito)")
+        self.setToolTip("Condizioni e indici di propagazione N0NBH — hamqsl.com\n"
+                        "Clicca per la scheda completa")
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(2, 2, 2, 4)
@@ -126,10 +125,22 @@ class SolarDashboard(QWidget):
             parts.append(f"Geo {data.geomag_field}")
         self.detail_label.setText("  ·  ".join(parts))
 
+        if self._dialog is not None:
+            self._dialog.set_data(data)
+
     # ---------- Interazione ----------
+    def _open_details(self):
+        if self._dialog is None:
+            self._dialog = SolarDetailsDialog(self._last, self.window())
+        else:
+            self._dialog.set_data(self._last)
+        self._dialog.show()
+        self._dialog.raise_()
+        self._dialog.activateWindow()
+
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.LeftButton:
-            QDesktopServices.openUrl(QUrl(self.SITE_URL))
+            self._open_details()
         super().mouseReleaseEvent(event)
 
 

@@ -2,7 +2,8 @@
 
 Mappa interattiva degli spot radioamatoriali per desktop: sorgenti multiple
 (Spothole, WSJT-X e PSK Reporter), satelliti in tempo reale, previsione dei
-passaggi, worked-before dal log ADIF e avvisi sonori/vocali.
+passaggi, worked-before dal log ADIF, propagazione HF (HamQSL) e avvisi
+sonori/vocali.
 
 [![Release](https://img.shields.io/github/v/release/IZ0FIU/dxcluster-map?color=ffb02e&label=versione)](https://github.com/IZ0FIU/dxcluster-map/releases/latest)
 [![Piattaforme](https://img.shields.io/badge/Windows%20%7C%20Linux-3a3c42)](#download)

@@ -25,6 +25,7 @@ class SolarData:
     forecast: Optional[List[Dict[str, str]]] = None
     geomag_field: Optional[str] = None
     signal_noise: Optional[str] = None
+    aurora: Optional[int] = None
 
 
 class SolarProvider:
@@ -106,7 +107,8 @@ class SolarProvider:
                 band_conditions=band_conditions,
                 vhf_conditions=vhf_conditions,
                 geomag_field=geomag,
-                signal_noise=signal_noise
+                signal_noise=signal_noise,
+                aurora=get_int('aurora')
             )
         except (requests.RequestException, ET.ParseError) as e:
             log.error("Errore fetch dati solari: %s", e)

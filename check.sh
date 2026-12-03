@@ -17,7 +17,7 @@ QT_QPA_PLATFORM=offscreen "$PY" - <<'EOF'
 import sys
 sys.path.insert(0, ".")
 from PySide6.QtWidgets import QApplication
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, Qt
 QCoreApplication.setOrganizationName("DXClusterMap")
 QCoreApplication.setApplicationName("DXClusterMap")
 app = QApplication(sys.argv)
@@ -69,6 +69,28 @@ w.user_lat, w.user_lng = 41.9, 12.5
 w._open_passes_dialog()
 assert w.passes_dialog is not None and w.passes_dialog.table is not None, "dialogo passaggi mancante"
 w.passes_dialog.close()
+
+# Scheda completa dei dati solari e della propagazione
+from solar_provider import SolarData
+from solar_dialog import SolarDetailsDialog
+sample = SolarData(
+    ok=True, sfi=114, a_index=5, k_index=1, sunspots=70, xray="B6.2",
+    solarwind="440.4", signal_noise="S0-S1", aurora=1,
+    updated=" 03 Dec 2026 1959 GMT",
+    band_conditions={"80m-40m Day": "Fair", "80m-40m Night": "Good"})
+dlg = SolarDetailsDialog(sample, w)
+assert dlg.updated_label.text() == "Ultimo aggiornamento alle 03 Dec 19:59 GMT", "data solare errata"
+assert dlg._band_labels[("80m-40m", "Day")].text() == "Fair", "condizioni banda errate"
+assert dlg._value_labels["aurora"].text() == "1", "aurora mancante"
+dlg.close()
+
+# La scheda si apre cliccando il pannello compatto
+from PySide6.QtTest import QTest
+w.solar_dashboard._last = sample
+QTest.mouseClick(w.solar_dashboard, Qt.LeftButton)
+assert w.solar_dashboard._dialog is not None, "scheda solare non creata"
+assert w.solar_dashboard._dialog.isVisible(), "scheda solare non aperta"
+w.solar_dashboard._dialog.close()
 
 # Il menu satelliti si popola con i TLE in cache (se presente)
 from satellite_provider import SatelliteProvider
