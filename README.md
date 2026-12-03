@@ -123,8 +123,11 @@ In *Impostazioni → Audio* puoi attivare suono e voce, regolare il volume e
 usare **Prova**. I toggle rapidi sono anche nel menu **Filtri**.
 
 - Suoni distinti per alert generico, **nuovo DXCC** e **"ti sta chiamando"**
-- La voce usa `QtTextToSpeech` (motore `speechd`); se non disponibile,
-  ripiega su `spd-say` o `espeak-ng`
+- **Tipo di voce** in *Impostazioni → Avvisi*: **Piper — Serena**, voce
+  neurale italiana inclusa nel pacchetto (funziona offline, ritmo leggermente
+  rallentato per essere più comprensibile), oppure la voce di sistema
+- Se Piper non è disponibile, la voce usa `QtTextToSpeech` (motore
+  `speechd`) e in ultima istanza `spd-say`/`espeak-ng`
 - "Ti sta chiamando" riconosce le decodifiche WSJT-X indirizzate al tuo
   nominativo (es. `W1ABC IZ0FIU -10`) e mostra anche una notifica di sistema
 - Il campo **Nominativo** in *Impostazioni* è usato per questo controllo; se
@@ -161,3 +164,8 @@ sorgente, eseguire i test e pubblicare una release vedi
 MIT — vedi [LICENSE](LICENSE). Il software è fornito così com'è, senza
 garanzie; puoi usarlo, modificarlo e ridistribuirlo mantenendo l'avviso di
 copyright.
+
+La voce neurale **Serena** (Piper) è inclusa nei pacchetti e deriva dal
+dataset [committa/serena-synthetic-it-27h](https://huggingface.co/datasets/committa/serena-synthetic-it-27h),
+distribuito con licenza **CC-BY-4.0**. Le voci Piper sono di
+[rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices).

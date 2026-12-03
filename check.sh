@@ -5,7 +5,7 @@ set -eo pipefail
 
 cd "$(dirname "$(readlink -f "$0")")"
 
-PY=".venv/bin/python"
+PY="${PY:-.venv/bin/python}"
 [ -x "$PY" ] || PY="python3"
 
 echo "→ 1/2 Compilazione di tutti i moduli Python…"
@@ -40,6 +40,12 @@ assert w.locator_edit is not None, "dialogo impostazioni mancante"
 assert w.adif is not None, "log ADIF mancante"
 assert w.adif_path_edit is not None, "campo ADIF mancante"
 assert w.sound_cb is not None and w.voice_cb is not None, "opzioni audio mancanti"
+assert w.voice_engine_combo is not None, "selettore voce mancante"
+assert w.voice_engine_combo.count() == 2, "motori vocali mancanti"
+w.alert_sounds.set_voice_engine("piper")
+assert w.alert_sounds._engine_name == "piper", "motore Piper non selezionato"
+w.alert_sounds.set_voice_engine("system")
+assert w.alert_sounds._engine_name == "system", "motore di sistema non ripristinato"
 
 # Parser ADIF e worked-before (file temporaneo)
 import os, tempfile

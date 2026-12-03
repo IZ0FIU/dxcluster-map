@@ -12,6 +12,9 @@ dist/
 # Cache dell'app
 *.log
 
+# Modello vocale scaricato in fase di build (vedi packaging/fetch_voice.py)
+voices/
+
 # File di sistema
 .DS_Store
 Thumbs.db

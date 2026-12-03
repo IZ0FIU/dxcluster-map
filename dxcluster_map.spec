@@ -3,6 +3,10 @@
 # Produce una cartella "DXClusterMap" in dist/ (onedir: avvio più rapido
 # e più affidabile del single-file con QtWebEngine).
 #
+# La voce neurale Piper (Serena) è inclusa solo se `piper-tts` è installato
+# nel build environment e se il modello è stato scaricato con
+# packaging/fetch_voice.py; altrimenti l'app usa la voce di sistema.
+#
 # Per tenere il pacchetto piccolo (~120 MB invece di ~250) vengono esclusi:
 #  - la directory QML e i moduli QtQuick3D/3D/Charts/Pdf/Multimedia... non
 #    usati dall'app (la mappa è HTML/JS, i suoni usano il player di sistema)
@@ -11,7 +15,10 @@
 # La lista delle librerie Qt mantenute è la chiusura delle dipendenze di
 # QtWebEngineCore (verificata con ldd): Quick/Qml/OpenGL sono necessarie
 # perché WebEngine le usa internamente.
+import os
 import re
+
+from PyInstaller.utils.hooks import collect_all
 
 # Moduli Python (binding) da tenere: tutto il resto di PySide6/*.abi3 viene
 # scartato perché l'app non li importa.
@@ -110,11 +117,27 @@ def _keep_data(entry) -> bool:
     return True
 
 
+# Voce neurale opzionale (Piper): se piper-tts è installato nel build
+# environment, includiamo motore, dati espeak e modello. Se manca, l'app
+# resta compilabile e usa la voce di sistema.
+try:
+    PIPER_DATAS, PIPER_BINARIES, PIPER_HIDDEN = collect_all('piper')
+except Exception:
+    PIPER_DATAS, PIPER_BINARIES, PIPER_HIDDEN = [], [], []
+
+VOICE_DATAS = []
+_voice_dir = os.path.join(SPECPATH, 'voices')
+if os.path.isdir(_voice_dir):
+    for _name in sorted(os.listdir(_voice_dir)):
+        if _name.startswith('it_IT-serena-medium'):
+            VOICE_DATAS.append((os.path.join(_voice_dir, _name), 'voices'))
+
+
 a = Analysis(
     ['main.py'],
     pathex=[],
-    binaries=[],
-    datas=[('installer/icon.png', '.')],
+    binaries=PIPER_BINARIES,
+    datas=[('installer/icon.png', '.')] + PIPER_DATAS + VOICE_DATAS,
     hiddenimports=[
         'PySide6.QtWebEngineWidgets',
         'PySide6.QtWebEngineCore',
@@ -122,10 +145,10 @@ a = Analysis(
         'PySide6.QtTextToSpeech',
         'sgp4.api',
         'sgp4.wrapper',
-    ],
+    ] + PIPER_HIDDEN,
     hookspath=[],
     runtime_hooks=[],
-    excludes=['tkinter', 'matplotlib', 'numpy', 'PIL',
+    excludes=['tkinter', 'matplotlib', 'PIL',
               'PySide6.QtMultimedia*', 'PySide6.QtQml*', 'PySide6.QtQuick*',
               'PySide6.Qt3D*', 'PySide6.QtQuick3D*', 'PySide6.Qt5Compat*',
               'PySide6.QtGraphs*', 'PySide6.QtCharts*', 'PySide6.QtPdf*',

@@ -15,9 +15,12 @@ import shutil
 import struct
 import subprocess
 import sys
+import threading
 import wave
 
 from PySide6.QtCore import QObject, QUrl
+
+import piper_voice
 
 # QtMultimedia pesa ~25 MB nel pacchetto Windows (FFmpeg incluso) solo per
 # riprodurre tre WAV: la rendiamo opzionale e usiamo il player di sistema
@@ -103,8 +106,27 @@ class AlertSounds(QObject):
         self._volume = 0.7
         self._voice = None
         self._voice_checked = False
+        # "system" = QtTextToSpeech/espeak, "piper" = voce neurale Serena
+        self._engine_name = "system"
+        self._piper_proc = None
+        self._piper_lock = threading.Lock()
 
     # ---------- voce ----------
+    def set_voice_engine(self, name: str):
+        """Sceglie il motore vocale: 'system' oppure 'piper'."""
+        name = "piper" if str(name).lower() == "piper" else "system"
+        if name == self._engine_name:
+            return
+        self._engine_name = name
+        self._voice = None
+        self._voice_checked = False
+        if name != "piper":
+            self._stop_piper()
+
+    @staticmethod
+    def piper_available() -> bool:
+        return piper_voice.available()
+
     def _init_voice(self):
         self._voice_checked = True
         try:
@@ -130,6 +152,9 @@ class AlertSounds(QObject):
         text = (text or "").strip()
         if not text:
             return
+        if self._engine_name == "piper" and piper_voice.available():
+            self._speak_piper(text)
+            return
         if not self._voice_checked:
             self._init_voice()
         if self._voice is not None:
@@ -141,6 +166,34 @@ class AlertSounds(QObject):
                 log.debug("Sintesi vocale Qt fallita: %s", exc)
                 self._voice = None
         self._speak_external(text)
+
+    # ---------- voce neurale (Piper) ----------
+    def _speak_piper(self, text: str):
+        """Sintetizza in un thread separato: la GUI non si blocca."""
+        self._stop_piper()
+        threading.Thread(target=self._piper_worker, args=(text,),
+                         daemon=True).start()
+
+    def _stop_piper(self):
+        proc = self._piper_proc
+        self._piper_proc = None
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+
+    def _piper_worker(self, text: str):
+        os.makedirs(piper_voice.CACHE_DIR, exist_ok=True)
+        path = os.path.join(piper_voice.CACHE_DIR, "voice.wav")
+        with self._piper_lock:
+            ok = piper_voice.get_engine().synthesize(
+                text, path, volume=self._volume)
+            if not ok:
+                # Motore neurale non caricabile: torna alla voce di sistema
+                self._speak_external(text)
+                return
+            self._piper_proc = self._play_external(path)
 
     @staticmethod
     def _speak_external(text: str):
@@ -200,8 +253,9 @@ class AlertSounds(QObject):
 
     @staticmethod
     def _play_external(path):
+        """Riproduce un file WAV; restituisce il processo, se disponibile."""
         if not path:
-            return
+            return None
         if sys.platform.startswith("win"):
             try:
                 import winsound
@@ -209,7 +263,7 @@ class AlertSounds(QObject):
                     path, winsound.SND_FILENAME | winsound.SND_ASYNC)
             except Exception as exc:  # noqa: BLE001
                 log.debug("Riproduzione con winsound fallita: %s", exc)
-            return
+            return None
         cmd = None
         if sys.platform == "darwin" and shutil.which("afplay"):
             cmd = ["afplay", path]
@@ -219,10 +273,11 @@ class AlertSounds(QObject):
             cmd = ["aplay", "-q", path]
         if cmd:
             try:
-                subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL)
+                return subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL)
             except OSError:
                 pass
+        return None
 
     def test(self, voice: bool = True):
         """Prova rapida dal dialogo impostazioni."""

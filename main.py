@@ -385,6 +385,21 @@ class MainWindow(QMainWindow):
         form.addRow(self.sound_cb)
         form.addRow(self.voice_cb)
 
+        self.voice_engine_combo = QComboBox()
+        self.voice_engine_combo.addItem("Sistema (voce del sistema)",
+                                        userData="system")
+        piper_label = "Piper — Serena (naturale)"
+        if not AlertSounds.piper_available():
+            piper_label += " — non disponibile"
+        self.voice_engine_combo.addItem(piper_label, userData="piper")
+        self.voice_engine_combo.setToolTip(
+            "Voce neurale Serena: più naturale e comprensibile.\n"
+            "Funziona offline; se non è inclusa nel pacchetto viene usata\n"
+            "la voce di sistema.")
+        self.voice_engine_combo.currentIndexChanged.connect(
+            self._on_voice_engine_changed)
+        form.addRow("Tipo di voce:", self.voice_engine_combo)
+
         audio_row = QWidget()
         audio_layout = QHBoxLayout(audio_row)
         audio_layout.setContentsMargins(0, 0, 0, 0)
@@ -889,6 +904,18 @@ class MainWindow(QMainWindow):
         self.voice_cb.setChecked(voice_on)
         self.volume_slider.setValue(max(0, min(100, volume)))
         self.alert_sounds.set_volume(max(0, min(100, volume)) / 100.0)
+        default_engine = ("piper" if AlertSounds.piper_available()
+                          else "system")
+        saved_engine = settings.value(
+            "alerts/voice_engine", default_engine, type=str)
+        idx = self.voice_engine_combo.findData(saved_engine)
+        if idx < 0:
+            idx = self.voice_engine_combo.findData("system")
+        self.voice_engine_combo.blockSignals(True)
+        self.voice_engine_combo.setCurrentIndex(idx)
+        self.voice_engine_combo.blockSignals(False)
+        self.alert_sounds.set_voice_engine(
+            self.voice_engine_combo.currentData() or "system")
         self.sound_action.setChecked(sound_on)
         self.voice_action.setChecked(voice_on)
             
@@ -1379,6 +1406,11 @@ class MainWindow(QMainWindow):
             self.voice_action.setChecked(checked)
             self.voice_action.blockSignals(False)
 
+    def _on_voice_engine_changed(self, _index=None):
+        engine = self.voice_engine_combo.currentData() or "system"
+        QSettings().setValue("alerts/voice_engine", engine)
+        self.alert_sounds.set_voice_engine(engine)
+
     def _on_sound_action_toggled(self, checked):
         QSettings().setValue("alerts/sound_enabled", checked)
         if hasattr(self, "sound_cb"):
@@ -1615,6 +1647,10 @@ class MainWindow(QMainWindow):
         QSettings().setValue("alerts/sound_enabled", self.sound_cb.isChecked())
         QSettings().setValue("alerts/voice_enabled", self.voice_cb.isChecked())
         QSettings().setValue("alerts/volume", self.volume_slider.value())
+        QSettings().setValue("alerts/voice_engine",
+                             self.voice_engine_combo.currentData() or "system")
+        self.alert_sounds.set_voice_engine(
+            self.voice_engine_combo.currentData() or "system")
         self.alert_sounds.set_volume(self.volume_slider.value() / 100.0)
 
         new_adif = self.adif_path_edit.text().strip()
@@ -1646,6 +1682,13 @@ class MainWindow(QMainWindow):
         self.sound_cb.setChecked(s.value("alerts/sound_enabled", True, type=bool))
         self.voice_cb.setChecked(s.value("alerts/voice_enabled", True, type=bool))
         self.volume_slider.setValue(s.value("alerts/volume", 70, type=int))
+        engine_idx = self.voice_engine_combo.findData(
+            s.value("alerts/voice_engine", "system", type=str))
+        if engine_idx < 0:
+            engine_idx = self.voice_engine_combo.findData("system")
+        self.voice_engine_combo.blockSignals(True)
+        self.voice_engine_combo.setCurrentIndex(engine_idx)
+        self.voice_engine_combo.blockSignals(False)
         for widget in (self.sound_cb, self.voice_cb, self.volume_slider):
             widget.blockSignals(False)
         idx = self.unit_combo.findData(s.value("ui/distance_unit", "km", type=str))
@@ -1867,6 +1910,25 @@ def main():
 
     if "--smoke-test" in sys.argv:
         def _smoke_ok():
+            # Se la voce neurale è inclusa nel pacchetto, verifica anche che
+            # il modello si carichi e produca un WAV (senza riprodurlo).
+            try:
+                import piper_voice
+                if piper_voice.available():
+                    import tempfile
+                    voice_wav = os.path.join(
+                        tempfile.gettempdir(), "dxcm_voice_smoke.wav")
+                    if not piper_voice.get_engine().synthesize(
+                            "Prova della voce", voice_wav):
+                        print("SMOKE VOCE FALLITA", flush=True)
+                        app.exit(1)
+                        return
+                    os.unlink(voice_wav)
+                    print("SMOKE VOCE OK", flush=True)
+            except Exception as exc:  # noqa: BLE001
+                print(f"SMOKE VOCE FALLITA: {exc}", flush=True)
+                app.exit(1)
+                return
             print("SMOKE OK", flush=True)
             app.quit()
         QTimer.singleShot(8000, _smoke_ok)

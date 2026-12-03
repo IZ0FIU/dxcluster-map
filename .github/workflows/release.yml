@@ -37,7 +37,9 @@ jobs:
         with:
           python-version: '3.12'
       - name: Installa dipendenze
-        run: pip install -r requirements.txt pyinstaller
+        run: pip install -r requirements.txt -r requirements-voice.txt pyinstaller
+      - name: Scarica la voce neurale (Serena)
+        run: python packaging/fetch_voice.py
       - name: Compila con PyInstaller
         run: pyinstaller dxcluster_map.spec --noconfirm
       - name: Smoke test del pacchetto
@@ -118,7 +120,9 @@ jobs:
             libgl1-mesa-dri xvfb \
             desktop-file-utils appstream
       - name: Installa dipendenze Python
-        run: pip install -r requirements.txt pyinstaller
+        run: pip install -r requirements.txt -r requirements-voice.txt pyinstaller
+      - name: Scarica la voce neurale (Serena)
+        run: python packaging/fetch_voice.py
       - name: Compila con PyInstaller
         run: pyinstaller dxcluster_map.spec --noconfirm
       - name: Smoke test del bundle

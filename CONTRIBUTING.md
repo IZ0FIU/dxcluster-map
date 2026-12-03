@@ -5,12 +5,19 @@ Guida per eseguire DX Cluster Map dal sorgente e pubblicare una nuova versione.
 ## Ambiente di sviluppo
 
 Serve **Python 3.10 o superiore**. Le dipendenze sono in `requirements.txt`.
+Per includere la voce neurale nei pacchetti servono anche
+`requirements-voice.txt` e il modello:
 
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
+.venv/bin/pip install -r requirements-voice.txt   # opzionale: voce Piper
+python packaging/fetch_voice.py                   # scarica il modello Serena
 ./run.sh
 ```
+
+Senza `piper-tts` e senza il modello l'app funziona normalmente e usa la
+voce di sistema.
 
 ## Test prima di ogni commit
 

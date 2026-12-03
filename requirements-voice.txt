@@ -1,0 +1,3 @@
+# Voce neurale opzionale (Piper) usata dai pacchetti.
+# Senza questo file l'app funziona lo stesso, con la voce di sistema.
+piper-tts==1.3.0
