@@ -127,6 +127,8 @@ class _FakeRigctld:
         self.ptt = 0
         self.modes = []
         self.alive = True
+        self.supports_version = True
+        self.reject_modes = set()
         _threading.Thread(target=self._serve, daemon=True).start()
 
     def _serve(self):
@@ -150,7 +152,8 @@ class _FakeRigctld:
                     line, buf = buf.split(b"\n", 1)
                     cmd = line.decode("ascii", "replace").strip()
                     if cmd == "v":
-                        reply = "Hamlib finto 4.7.2\n"
+                        reply = ("Hamlib finto 4.7.2\n"
+                                 if self.supports_version else "RPRT -11\n")
                     elif cmd == "f":
                         reply = f"{self.freq}\n"
                     elif cmd == "t":
@@ -159,8 +162,12 @@ class _FakeRigctld:
                         self.freq = int(cmd[2:])
                         reply = "RPRT 0\n"
                     elif cmd.startswith("M "):
-                        self.modes.append(cmd[2:])
-                        reply = "RPRT 0\n"
+                        mode = cmd[2:].split()[0]
+                        if mode in self.reject_modes:
+                            reply = "RPRT -11\n"
+                        else:
+                            self.modes.append(cmd[2:])
+                            reply = "RPRT 0\n"
                     else:
                         reply = "RPRT -1\n"
                     conn.sendall(reply.encode())
@@ -182,6 +189,10 @@ assert cli.get_ptt() is False, "lettura PTT errata"
 cli.set_mode("USB")
 assert srv.modes and srv.modes[-1].startswith("USB"), "invio modo errato"
 assert "Hamlib finto" in cli.test(), "test connessione rigctld errato"
+srv.supports_version = False
+assert "MHz" in cli.test() and "Hamlib" not in cli.test(), \
+    "test troppo severo con versione non disponibile"
+srv.supports_version = True
 srv.ptt = 1
 assert cli.get_ptt() is True, "PTT in trasmissione non rilevato"
 srv.close()
@@ -194,7 +205,7 @@ try:
     raise AssertionError("connessione a rigctld assente non segnalata")
 except RigError:
     pass
-assert hamlib_mode("FT8", 14.074) == "USB", "modo digitale errato"
+assert hamlib_mode("FT8", 14.074) == "PKTUSB", "modo digitale errato"
 assert hamlib_mode("CW", 7.0) == "CW", "modo CW errato"
 assert hamlib_mode("SSB", 3.7) == "LSB", "modo SSB errato"
 assert w.btn_tune is not None, "pulsante sintonizzazione mancante"
@@ -210,7 +221,8 @@ _prev_rig = {k: _qs.value(k) for k in
 _qs.setValue("rig/enabled", True)
 _qs.setValue("rig/host", "127.0.0.1")
 _qs.setValue("rig/port", _srv.port)
-_qs.setValue("rig/set_mode", False)
+_qs.setValue("rig/set_mode", True)
+_srv.reject_modes = {"PKTUSB"}
 
 
 class _Spot:
@@ -232,6 +244,8 @@ w.spot_list.spot_activated.emit(_Spot())
 assert _wait_rig(), "sintonizzazione bloccata"
 assert _srv.freq == 14_074_000, "frequenza non inviata alla radio"
 assert "LZ73TRC" in w.status_rig.text(), "esito sintonizzazione non mostrato"
+assert _srv.modes and _srv.modes[-1].startswith("USB"), \
+    "fallback USB-D → USB non riuscito"
 
 # In trasmissione non si deve cambiare frequenza
 _srv.ptt = 1
@@ -252,6 +266,21 @@ for _k, _v in _prev_rig.items():
         _qs.remove(_k)
     else:
         _qs.setValue(_k, _v)
+
+# Controllo aggiornamenti: confronto versioni e preferenza
+from update_check import parse_version, is_newer
+assert parse_version("v2.3.1") == (2, 3, 1), "versione release non interpretata"
+assert is_newer("v2.3.1", "2.2.0"), "nuova release non rilevata"
+assert not is_newer("v2.2.0", "2.2.0"), "stessa release segnalata come nuova"
+assert not is_newer("v2.1.9", "2.2.0"), "release vecchia segnalata come nuova"
+assert w.updates_cb is not None, "opzione aggiornamenti mancante"
+_prev_skip = _qs.value("updates/skipped_version")
+_qs.setValue("updates/skipped_version", "9.9.9")
+w._on_update_available({"version": "9.9.9", "url": ""})  # nessun popup
+if _prev_skip is None:
+    _qs.remove("updates/skipped_version")
+else:
+    _qs.setValue("updates/skipped_version", _prev_skip)
 
 print(f"   versione {__version__} — interfaccia OK")
 EOF

@@ -35,6 +35,7 @@ from spot_list import SpotList
 from wsjtx_listener import WSJTXListener
 from psk_provider import PSKReporterProvider
 from rig_control import RigClient, RigError, hamlib_mode
+from update_check import UpdateChecker
 
 
 class _RigResult(QObject):
@@ -97,6 +98,11 @@ class MainWindow(QMainWindow):
         self.rig_bridge = _RigResult(self)
         self.rig_bridge.done.connect(self._on_rig_result)
         self._rig_busy = False
+
+        # Controllo nuove release (solo avviso, nessun download automatico)
+        self.update_checker = UpdateChecker(__version__, self)
+        self.update_checker.update_available.connect(
+            self._on_update_available)
 
         # Sorgente dati: "cluster" (Spothole), "wsjtx" (UDP locale) o "pskr"
         self.data_source = "cluster"
@@ -466,6 +472,14 @@ class MainWindow(QMainWindow):
         self.rig_status_label.setWordWrap(True)
         form.addRow(self.rig_status_label)
 
+        form.addRow(QLabel("Aggiornamenti"))
+        self.updates_cb = QCheckBox(
+            "Controlla le nuove versioni all'avvio")
+        self.updates_cb.setToolTip(
+            "Una richiesta a GitHub all'avvio; se c'è una nuova release "
+            "compare un avviso con il link per scaricarla.")
+        form.addRow(self.updates_cb)
+
         form.addRow(QLabel("Sorgenti"))
         self.pskr_edit = QLineEdit()
         self.pskr_edit.setMaxLength(16)
@@ -635,6 +649,34 @@ class MainWindow(QMainWindow):
             "Satelliti: elementi orbitali CelesTrak (aggiornati ogni 6 h).<br>"
             "<small>IZ0FIU — <a href='https://github.com/IZ0FIU/dxcluster-map'>"
             "github.com/IZ0FIU/dxcluster-map</a></small>")
+
+    def _on_update_available(self, info):
+        """Avvisa di una nuova release con il link alla pagina di download."""
+        version = info.get("version", "")
+        if not version:
+            return
+        if QSettings().value("updates/skipped_version", "", type=str) == version:
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("Nuova versione disponibile")
+        box.setIcon(QMessageBox.Information)
+        box.setTextFormat(Qt.RichText)
+        box.setText(f"<b>DX Cluster Map v{version}</b> è disponibile.")
+        box.setInformativeText(
+            f"Stai usando la v{__version__}. Vuoi aprire la pagina di download?")
+        open_btn = box.addButton("Apri la pagina di download",
+                                 QMessageBox.AcceptRole)
+        box.addButton("Più tardi", QMessageBox.RejectRole)
+        skip_btn = box.addButton("Non avvisare per questa versione",
+                                 QMessageBox.DestructiveRole)
+        box.setDefaultButton(open_btn)
+        box.exec()
+        if box.clickedButton() is open_btn:
+            QDesktopServices.openUrl(QUrl(
+                info.get("url")
+                or "https://github.com/IZ0FIU/dxcluster-map/releases/latest"))
+        elif box.clickedButton() is skip_btn:
+            QSettings().setValue("updates/skipped_version", version)
 
     def _build_detail_page(self):
         page = QWidget()
@@ -990,6 +1032,8 @@ class MainWindow(QMainWindow):
             settings.value("rig/port", 4532, type=int))
         self.rig_mode_cb.setChecked(
             settings.value("rig/set_mode", False, type=bool))
+        self.updates_cb.setChecked(
+            settings.value("updates/check", True, type=bool))
         self.voice_action.setChecked(voice_on)
             
         saved_theme = settings.value("ui/dark_theme", False, type=bool)
@@ -1632,7 +1676,15 @@ class MainWindow(QMainWindow):
             if set_mode:
                 mode = hamlib_mode(spot.mode, freq_hz / 1_000_000)
                 if mode:
-                    client.set_mode(mode)
+                    try:
+                        client.set_mode(mode)
+                    except RigError:
+                        # Alcuni rig non hanno PKTUSB (USB-D): ripiega su USB
+                        if mode == "PKTUSB":
+                            client.set_mode("USB")
+                            mode = "USB"
+                        else:
+                            raise
             current = client.get_freq()
             self.rig_bridge.done.emit({
                 "ok": True, "spot": spot, "freq": current, "mode": mode})
@@ -1845,6 +1897,7 @@ class MainWindow(QMainWindow):
                              or "127.0.0.1")
         QSettings().setValue("rig/port", self.rig_port_spin.value())
         QSettings().setValue("rig/set_mode", self.rig_mode_cb.isChecked())
+        QSettings().setValue("updates/check", self.updates_cb.isChecked())
 
         new_adif = self.adif_path_edit.text().strip()
         if new_adif != self.adif_path:
@@ -1889,6 +1942,7 @@ class MainWindow(QMainWindow):
         self.rig_port_spin.setValue(s.value("rig/port", 4532, type=int))
         self.rig_mode_cb.setChecked(s.value("rig/set_mode", False, type=bool))
         self.rig_status_label.setText("")
+        self.updates_cb.setChecked(s.value("updates/check", True, type=bool))
         idx = self.unit_combo.findData(s.value("ui/distance_unit", "km", type=str))
         if idx >= 0:
             self.unit_combo.setCurrentIndex(idx)
@@ -2105,6 +2159,11 @@ def main():
 
     win = MainWindow()
     win.show()
+
+    # Controllo nuove release dopo l'avvio (saltato nei test automatici)
+    if ("--smoke-test" not in sys.argv
+            and QSettings().value("updates/check", True, type=bool)):
+        QTimer.singleShot(2500, win.update_checker.start)
 
     if "--smoke-test" in sys.argv:
         def _smoke_ok():

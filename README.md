@@ -143,7 +143,11 @@ può sintonizzare la radio:
 - in *Impostazioni → Radio* si impostano server e porta (`127.0.0.1:4532` di
   default), si abilita la funzione e si può scegliere se inviare **solo la
   frequenza** o anche il modo;
-- il pulsante **Prova** mostra versione Hamlib, frequenza corrente e stato PTT.
+- i modi digitali (FT8, FT4, PSK…) vengono mappati su **USB-D** (`PKTUSB` in
+  Hamlib), così la radio resta in modalità dati; se il rig non supporta
+  `PKTUSB` l'app ripiega automaticamente su USB;
+- il pulsante **Prova** mostra frequenza corrente e stato PTT (la versione
+  Hamlib è mostrata quando il rig la espone).
 
 `rigctld` è pensato per **condividere la radio tra più programmi**: WSJT-X,
 WavelogGate e DX Cluster Map possono collegarsi allo stesso server TCP. Ogni
@@ -164,6 +168,14 @@ un secondo programma non può usarla: è il caso in cui va spostato su
 Per sicurezza la frequenza **non viene cambiata mentre la radio trasmette**
 (viene letto il PTT) e le operazioni hanno un timeout breve: se la radio è
 spenta o scollegata l'app avvisa senza bloccarsi.
+
+## Aggiornamenti
+
+All'avvio DX Cluster Map può controllare su GitHub se è disponibile una nuova
+release. Se c'è, compare un avviso con il link alla pagina di download; non
+viene scaricato nulla automaticamente. Il controllo si può disattivare in
+*Impostazioni → Aggiornamenti* e, per una singola versione, con “Non avvisare
+per questa versione”.
 
 ## Scorciatoie da tastiera
 

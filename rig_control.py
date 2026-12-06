@@ -20,15 +20,16 @@ class RigError(Exception):
     """Errore di comunicazione o risposta negativa da rigctld."""
 
 
-# Modi Hamlib usati per gli spot. I modi digitali vanno in USB: è la scelta
-# che usa anche WSJT-X quando gestisce la radio per conto suo.
+# Modi Hamlib usati per gli spot. I modi digitali vanno in PKTUSB (USB-D):
+# è la modalità dati che serve a FT8/FT4; se il rig non la supporta il
+# chiamante ripiega su USB.
 def hamlib_mode(spot_mode: str, freq_mhz: float) -> Optional[str]:
     mode = (spot_mode or "").strip().upper()
     digital = {"FT8", "FT4", "FT2", "JS8", "JT65", "JT9", "Q65", "MFSK",
                "MSK144", "FSK441", "PI4", "PSK", "PSK31", "PSK63", "OLIVIA",
                "DOMINO", "THOR", "CONTESTIA"}
     if mode in digital or mode.startswith("PSK"):
-        return "USB"
+        return "PKTUSB"
     if mode.startswith("CW"):
         return "CW"
     if mode in {"SSB", "USB", "LSB", "PHONE"}:
@@ -109,14 +110,25 @@ class RigClient:
 
     # ---------- prova ----------
     def test(self) -> str:
-        """Restituisce una descrizione dello stato della radio."""
-        version = self.get_version()
-        freq = self.get_freq()
+        """Restituisce una descrizione dello stato della radio.
+
+        La versione Hamlib è facoltativa: alcuni rigctld rispondono
+        ``RPRT -11`` al comando ``v`` pur funzionando normalmente.
+        """
+        try:
+            freq = self.get_freq()
+        except RigError:
+            raise
+        details = [f"{freq / 1_000_000:.5f} MHz"]
+        try:
+            details.insert(0, self.get_version())
+        except RigError:
+            pass
         ptt = self.get_ptt()
         if ptt is True:
-            state = "in trasmissione"
+            details.append("in trasmissione")
         elif ptt is False:
-            state = "in ricezione"
+            details.append("in ricezione")
         else:
-            state = "stato PTT non disponibile"
-        return f"{version} — {freq / 1_000_000:.5f} MHz, {state}"
+            details.append("stato PTT non disponibile")
+        return " — ".join(details)
