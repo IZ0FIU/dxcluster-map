@@ -109,6 +109,150 @@ if tles:
     assert w.selected_sats, "nessun satellite selezionato di default"
     print(f"   satelliti: {len(w.sat_checkboxes)} in elenco, selezionati {len(w.selected_sats)}")
 
+# Client Hamlib rigctld, provato contro un server finto locale
+import socket as _socket
+import threading as _threading
+from rig_control import RigClient, RigError, hamlib_mode
+
+
+class _FakeRigctld:
+    """Minimo rigctld TCP per verificare il protocollo senza radio."""
+
+    def __init__(self):
+        self.sock = _socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(5)
+        self.port = self.sock.getsockname()[1]
+        self.freq = 14_074_000
+        self.ptt = 0
+        self.modes = []
+        self.alive = True
+        _threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        while self.alive:
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            _threading.Thread(target=self._handle, args=(conn,),
+                              daemon=True).start()
+
+    def _handle(self, conn):
+        with conn:
+            buf = b""
+            while True:
+                chunk = conn.recv(1024)
+                if not chunk:
+                    return
+                buf += chunk
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    cmd = line.decode("ascii", "replace").strip()
+                    if cmd == "v":
+                        reply = "Hamlib finto 4.7.2\n"
+                    elif cmd == "f":
+                        reply = f"{self.freq}\n"
+                    elif cmd == "t":
+                        reply = f"{self.ptt}\n"
+                    elif cmd.startswith("F "):
+                        self.freq = int(cmd[2:])
+                        reply = "RPRT 0\n"
+                    elif cmd.startswith("M "):
+                        self.modes.append(cmd[2:])
+                        reply = "RPRT 0\n"
+                    else:
+                        reply = "RPRT -1\n"
+                    conn.sendall(reply.encode())
+
+    def close(self):
+        self.alive = False
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+srv = _FakeRigctld()
+cli = RigClient("127.0.0.1", srv.port, timeout=1.0)
+assert cli.get_freq() == 14_074_000, "lettura frequenza rigctld errata"
+cli.set_freq(7_074_000)
+assert srv.freq == 7_074_000, "scrittura frequenza rigctld errata"
+assert cli.get_ptt() is False, "lettura PTT errata"
+cli.set_mode("USB")
+assert srv.modes and srv.modes[-1].startswith("USB"), "invio modo errato"
+assert "Hamlib finto" in cli.test(), "test connessione rigctld errato"
+srv.ptt = 1
+assert cli.get_ptt() is True, "PTT in trasmissione non rilevato"
+srv.close()
+_probe = _socket.socket()
+_probe.bind(("127.0.0.1", 0))
+_free_port = _probe.getsockname()[1]
+_probe.close()
+try:
+    RigClient("127.0.0.1", _free_port, timeout=0.3).get_freq()
+    raise AssertionError("connessione a rigctld assente non segnalata")
+except RigError:
+    pass
+assert hamlib_mode("FT8", 14.074) == "USB", "modo digitale errato"
+assert hamlib_mode("CW", 7.0) == "CW", "modo CW errato"
+assert hamlib_mode("SSB", 3.7) == "LSB", "modo SSB errato"
+assert w.btn_tune is not None, "pulsante sintonizzazione mancante"
+assert w.rig_cb is not None and w.rig_test_btn is not None, "impostazioni radio mancanti"
+
+# Sintonizzazione completa dal doppio clic, con server finto
+import time as _time
+from PySide6.QtCore import QSettings as _QS
+_srv = _FakeRigctld()
+_qs = _QS()
+_prev_rig = {k: _qs.value(k) for k in
+             ("rig/enabled", "rig/host", "rig/port", "rig/set_mode")}
+_qs.setValue("rig/enabled", True)
+_qs.setValue("rig/host", "127.0.0.1")
+_qs.setValue("rig/port", _srv.port)
+_qs.setValue("rig/set_mode", False)
+
+
+class _Spot:
+    dx_call = "LZ73TRC"
+    freq_khz = 14074.0
+    mode = "FT8"
+
+
+def _wait_rig():
+    deadline = _time.time() + 5
+    while w._rig_busy and _time.time() < deadline:
+        app.processEvents()
+        _time.sleep(0.02)
+    app.processEvents()
+    return _time.time() < deadline
+
+
+w.spot_list.spot_activated.emit(_Spot())
+assert _wait_rig(), "sintonizzazione bloccata"
+assert _srv.freq == 14_074_000, "frequenza non inviata alla radio"
+assert "LZ73TRC" in w.status_rig.text(), "esito sintonizzazione non mostrato"
+
+# In trasmissione non si deve cambiare frequenza
+_srv.ptt = 1
+_prev_freq = _srv.freq
+
+
+class _Spot2(_Spot):
+    freq_khz = 7074.0
+
+
+w._tune_radio(_Spot2())
+assert _wait_rig(), "blocco PTT bloccato"
+assert _srv.freq == _prev_freq, "frequenza cambiata durante la trasmissione"
+assert "trasmissione" in w.statusBar().currentMessage(), "blocco PTT non segnalato"
+_srv.close()
+for _k, _v in _prev_rig.items():
+    if _v is None:
+        _qs.remove(_k)
+    else:
+        _qs.setValue(_k, _v)
+
 print(f"   versione {__version__} — interfaccia OK")
 EOF
 

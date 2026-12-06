@@ -24,6 +24,7 @@ LOG_TIP = {
 
 class SpotList(QTableWidget):
     spot_selected = Signal(object)
+    spot_activated = Signal(object)
 
     def __init__(self):
         super().__init__(0, len(COLUMNS))
@@ -49,6 +50,7 @@ class SpotList(QTableWidget):
         self._alert_entries = []
         self._adif = None
         self.cellClicked.connect(self._on_cell_clicked)
+        self.cellDoubleClicked.connect(self._on_cell_double_clicked)
 
     def set_alerts(self, entries):
         """Imposta le voci di alert (prefissi, '@banda') per l'evidenziazione (20)."""
@@ -137,3 +139,7 @@ class SpotList(QTableWidget):
     def _on_cell_clicked(self, row, _col):
         if 0 <= row < len(self._spots):
             self.spot_selected.emit(self._spots[row])
+
+    def _on_cell_double_clicked(self, row, _col):
+        if 0 <= row < len(self._spots):
+            self.spot_activated.emit(self._spots[row])

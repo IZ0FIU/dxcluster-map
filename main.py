@@ -6,10 +6,11 @@ from version import __version__
 log = logging.getLogger(__name__)
 import signal
 import sys
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from PySide6.QtCore import QSettings, Qt, QTimer, QUrl
+from PySide6.QtCore import QObject, QSettings, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QIcon, QPalette, QColor, QDesktopServices, QFont, QShortcut, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit,
@@ -33,6 +34,12 @@ from satellite_provider import SatelliteProvider, SatelliteTLE
 from spot_list import SpotList
 from wsjtx_listener import WSJTXListener
 from psk_provider import PSKReporterProvider
+from rig_control import RigClient, RigError, hamlib_mode
+
+
+class _RigResult(QObject):
+    """Ponte thread→GUI per l'esito della sintonizzazione."""
+    done = Signal(object)
 
 
 def _asset_path(name: str) -> str:
@@ -85,6 +92,11 @@ class MainWindow(QMainWindow):
                           or default_adif_path())
         self.alert_sounds = AlertSounds(self)
         self.passes_dialog = None
+
+        # Controllo radio via rigctld (condiviso con WSJT-X/WavelogGate)
+        self.rig_bridge = _RigResult(self)
+        self.rig_bridge.done.connect(self._on_rig_result)
+        self._rig_busy = False
 
         # Sorgente dati: "cluster" (Spothole), "wsjtx" (UDP locale) o "pskr"
         self.data_source = "cluster"
@@ -414,6 +426,46 @@ class MainWindow(QMainWindow):
         audio_layout.addWidget(self.audio_test_btn)
         form.addRow(audio_row)
 
+        form.addRow(QLabel("Radio (Hamlib)"))
+        self.rig_cb = QCheckBox(
+            "Sintonizza la radio con doppio clic sugli spot")
+        self.rig_cb.setToolTip(
+            "Usa un rigctld già in ascolto (lo stesso di WSJT-X e WavelogGate).\n"
+            "Il doppio clic invia solo la frequenza; la radio non viene "
+            "sintonizzata se è in trasmissione.")
+        form.addRow(self.rig_cb)
+
+        rig_row = QWidget()
+        rig_layout = QHBoxLayout(rig_row)
+        rig_layout.setContentsMargins(0, 0, 0, 0)
+        rig_layout.addWidget(QLabel("Server:"))
+        self.rig_host_edit = QLineEdit("127.0.0.1")
+        self.rig_host_edit.setMaximumWidth(150)
+        rig_layout.addWidget(self.rig_host_edit)
+        rig_layout.addWidget(QLabel("Porta:"))
+        self.rig_port_spin = QSpinBox()
+        self.rig_port_spin.setRange(1024, 65535)
+        self.rig_port_spin.setValue(4532)
+        self.rig_port_spin.setMaximumWidth(90)
+        rig_layout.addWidget(self.rig_port_spin)
+        self.rig_test_btn = QPushButton("Prova")
+        self.rig_test_btn.clicked.connect(self._test_rig)
+        rig_layout.addWidget(self.rig_test_btn)
+        rig_layout.addStretch(1)
+        form.addRow("rigctld:", rig_row)
+
+        self.rig_mode_cb = QCheckBox(
+            "Imposta anche il modo (USB/CW/FM…), non solo la frequenza")
+        self.rig_mode_cb.setToolTip(
+            "Con WSJT-X è preferibile lasciarlo disattivato: il modo Data/Pkt "
+            "viene gestito dal programma digitale.")
+        form.addRow(self.rig_mode_cb)
+
+        self.rig_status_label = QLabel("")
+        self.rig_status_label.setStyleSheet("color: #8d9099; font-size: 11px;")
+        self.rig_status_label.setWordWrap(True)
+        form.addRow(self.rig_status_label)
+
         form.addRow(QLabel("Sorgenti"))
         self.pskr_edit = QLineEdit()
         self.pskr_edit.setMaxLength(16)
@@ -559,6 +611,11 @@ class MainWindow(QMainWindow):
         self.status_adif.setStyleSheet("color: #8d9099;")
         self.status_adif.setToolTip("QSO caricati dal log ADIF per il worked-before")
         self.statusBar().addPermanentWidget(self.status_adif)
+        self.status_rig = QLabel("")
+        self.status_rig.setStyleSheet("color: #8d9099;")
+        self.status_rig.setToolTip(
+            "Stato della radio Hamlib (impostabile in Impostazioni → Radio)")
+        self.statusBar().addPermanentWidget(self.status_rig)
         self.status_relay = QLabel("")
         self.status_relay.setStyleSheet("color: #888;")
         self.statusBar().addPermanentWidget(self.status_relay)
@@ -637,6 +694,13 @@ class MainWindow(QMainWindow):
         self.btn_copy.setToolTip("Copia le informazioni dello spot negli appunti (23)")
         self.btn_copy.clicked.connect(self._copy_spot_info)
         layout.addWidget(self.btn_copy)
+
+        self.btn_tune = QPushButton("📻 Sintonizza radio")
+        self.btn_tune.setToolTip(
+            "Sintonizza la radio sulla frequenza di questo spot (Hamlib)\n"
+            "Il doppio clic sulla lista fa la stessa cosa.")
+        self.btn_tune.clicked.connect(self._tune_current_spot)
+        layout.addWidget(self.btn_tune)
 
         layout.addStretch(1)
         return page
@@ -917,6 +981,15 @@ class MainWindow(QMainWindow):
         self.alert_sounds.set_voice_engine(
             self.voice_engine_combo.currentData() or "system")
         self.sound_action.setChecked(sound_on)
+
+        self.rig_cb.setChecked(
+            settings.value("rig/enabled", False, type=bool))
+        self.rig_host_edit.setText(
+            settings.value("rig/host", "127.0.0.1", type=str))
+        self.rig_port_spin.setValue(
+            settings.value("rig/port", 4532, type=int))
+        self.rig_mode_cb.setChecked(
+            settings.value("rig/set_mode", False, type=bool))
         self.voice_action.setChecked(voice_on)
             
         saved_theme = settings.value("ui/dark_theme", False, type=bool)
@@ -978,6 +1051,7 @@ class MainWindow(QMainWindow):
         self.source_combo.currentIndexChanged.connect(self._on_source_changed)
         self.port_spin.valueChanged.connect(self._on_wsjtx_port_changed)
         self.spot_list.spot_selected.connect(self._on_spot_selected)
+        self.spot_list.spot_activated.connect(self._on_spot_activated)
         self.sound_cb.toggled.connect(self._on_sound_toggled)
         self.voice_cb.toggled.connect(self._on_voice_toggled)
         self.volume_slider.valueChanged.connect(self._on_volume_changed)
@@ -1506,6 +1580,119 @@ class MainWindow(QMainWindow):
         self.map.focus_on(spot.id)
         self._show_spot_details(spot)
 
+    # ---------- Radio (Hamlib rigctld) ----------
+    def _on_spot_activated(self, spot):
+        """Doppio clic sullo spot: sintonizza la radio."""
+        self._tune_radio(spot)
+
+    def _tune_current_spot(self):
+        if self.current_spot_detail is None:
+            self.statusBar().showMessage("Seleziona prima uno spot", 3000)
+            return
+        self._tune_radio(self.current_spot_detail)
+
+    @staticmethod
+    def _rig_settings():
+        s = QSettings()
+        return (
+            s.value("rig/enabled", False, type=bool),
+            s.value("rig/host", "127.0.0.1", type=str) or "127.0.0.1",
+            s.value("rig/port", 4532, type=int),
+            s.value("rig/set_mode", False, type=bool),
+        )
+
+    def _tune_radio(self, spot):
+        enabled, host, port, set_mode = self._rig_settings()
+        if not enabled:
+            self.statusBar().showMessage(
+                "Sintonizzazione radio disattivata (Impostazioni → Radio)",
+                5000)
+            return
+        if self._rig_busy:
+            self.statusBar().showMessage("Radio già in sintonizzazione…", 3000)
+            return
+        self._rig_busy = True
+        self.status_rig.setText("📻 sintonizzo…")
+        threading.Thread(
+            target=self._rig_tune_worker,
+            args=(spot, host, port, set_mode), daemon=True).start()
+
+    def _rig_tune_worker(self, spot, host, port, set_mode):
+        freq_hz = int(round(float(spot.freq_khz) * 1000))
+        try:
+            client = RigClient(host, port)
+            if client.get_ptt():
+                self.rig_bridge.done.emit({
+                    "ok": False, "spot": spot,
+                    "message": (f"{spot.dx_call}: radio in trasmissione, "
+                                "sintonizzazione annullata")})
+                return
+            client.set_freq(freq_hz)
+            mode = None
+            if set_mode:
+                mode = hamlib_mode(spot.mode, freq_hz / 1_000_000)
+                if mode:
+                    client.set_mode(mode)
+            current = client.get_freq()
+            self.rig_bridge.done.emit({
+                "ok": True, "spot": spot, "freq": current, "mode": mode})
+        except RigError as exc:
+            self.rig_bridge.done.emit({
+                "ok": False, "spot": spot, "message": str(exc)})
+        except Exception as exc:  # noqa: BLE001
+            self.rig_bridge.done.emit({
+                "ok": False, "spot": spot,
+                "message": f"errore radio: {exc}"})
+
+    def _on_rig_result(self, result):
+        if result.get("test"):
+            self.rig_test_btn.setEnabled(True)
+            if result.get("ok"):
+                self.rig_status_label.setText("✓ " + result["message"])
+                self.rig_status_label.setStyleSheet(
+                    "color: #2e9e8b; font-size: 11px;")
+            else:
+                self.rig_status_label.setText("✗ " + result["message"])
+                self.rig_status_label.setStyleSheet(
+                    "color: #d9534f; font-size: 11px;")
+            return
+
+        self._rig_busy = False
+        spot = result.get("spot")
+        call = getattr(spot, "dx_call", "spot")
+        if result.get("ok"):
+            freq_mhz = result.get("freq", 0) / 1_000_000
+            mode = result.get("mode")
+            text = f"📻 {call} → {freq_mhz:.5f} MHz"
+            if mode:
+                text += f" {mode}"
+            self.status_rig.setText(text)
+            self.statusBar().showMessage(text + " — radio sintonizzata", 6000)
+            log.info("Radio sintonizzata: %s", text)
+        else:
+            msg = result.get("message", "errore radio")
+            self.status_rig.setText("📻 errore")
+            self.statusBar().showMessage(msg, 8000)
+            log.warning("Radio: %s", msg)
+
+    def _test_rig(self):
+        host = self.rig_host_edit.text().strip() or "127.0.0.1"
+        port = self.rig_port_spin.value()
+        self.rig_test_btn.setEnabled(False)
+        self.rig_status_label.setText("Connessione a rigctld…")
+        self.rig_status_label.setStyleSheet("color: #8d9099; font-size: 11px;")
+        threading.Thread(target=self._rig_test_worker,
+                         args=(host, port), daemon=True).start()
+
+    def _rig_test_worker(self, host, port):
+        try:
+            info = RigClient(host, port).test()
+            self.rig_bridge.done.emit(
+                {"test": True, "ok": True, "message": info})
+        except Exception as exc:  # noqa: BLE001
+            self.rig_bridge.done.emit(
+                {"test": True, "ok": False, "message": str(exc)})
+
     # ---------- Dati e Alert ----------
     def _get_alert_entries(self) -> list:
         """Voci alert estese: prefissi, '*' e filtro @banda (20)."""
@@ -1653,6 +1840,12 @@ class MainWindow(QMainWindow):
             self.voice_engine_combo.currentData() or "system")
         self.alert_sounds.set_volume(self.volume_slider.value() / 100.0)
 
+        QSettings().setValue("rig/enabled", self.rig_cb.isChecked())
+        QSettings().setValue("rig/host", self.rig_host_edit.text().strip()
+                             or "127.0.0.1")
+        QSettings().setValue("rig/port", self.rig_port_spin.value())
+        QSettings().setValue("rig/set_mode", self.rig_mode_cb.isChecked())
+
         new_adif = self.adif_path_edit.text().strip()
         if new_adif != self.adif_path:
             self.adif_path = new_adif
@@ -1691,6 +1884,11 @@ class MainWindow(QMainWindow):
         self.voice_engine_combo.blockSignals(False)
         for widget in (self.sound_cb, self.voice_cb, self.volume_slider):
             widget.blockSignals(False)
+        self.rig_cb.setChecked(s.value("rig/enabled", False, type=bool))
+        self.rig_host_edit.setText(s.value("rig/host", "127.0.0.1", type=str))
+        self.rig_port_spin.setValue(s.value("rig/port", 4532, type=int))
+        self.rig_mode_cb.setChecked(s.value("rig/set_mode", False, type=bool))
+        self.rig_status_label.setText("")
         idx = self.unit_combo.findData(s.value("ui/distance_unit", "km", type=str))
         if idx >= 0:
             self.unit_combo.setCurrentIndex(idx)

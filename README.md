@@ -133,6 +133,38 @@ usare **Prova**. I toggle rapidi sono anche nel menu **Filtri**.
 - Il campo **Nominativo** in *Impostazioni* è usato per questo controllo; se
   vuoto viene usato il nominativo di PSK Reporter
 
+## Sintonizzazione radio (Hamlib)
+
+Se sul computer è in ascolto un demone **`rigctld`** (Hamlib), DX Cluster Map
+può sintonizzare la radio:
+
+- **doppio clic** su uno spot della lista, oppure pulsante **📻 Sintonizza
+  radio** nel pannello Dettaglio;
+- in *Impostazioni → Radio* si impostano server e porta (`127.0.0.1:4532` di
+  default), si abilita la funzione e si può scegliere se inviare **solo la
+  frequenza** o anche il modo;
+- il pulsante **Prova** mostra versione Hamlib, frequenza corrente e stato PTT.
+
+`rigctld` è pensato per **condividere la radio tra più programmi**: WSJT-X,
+WavelogGate e DX Cluster Map possono collegarsi allo stesso server TCP. Ogni
+sintonizzazione apre una connessione breve e la chiude, quindi non resta
+occupato nulla.
+
+```bash
+# esempio: IC-7300 su /dev/ttyUSB0, condiviso da tutti i programmi
+rigctld -m 3073 -r /dev/ttyUSB0 -s 19200 -t 4532
+```
+
+In WSJT-X imposta *Radio → Rig* su **Hamlib NET rigctl**,
+`127.0.0.1:4532`: in questo modo il cavo seriale resta a `rigctld` e tutti i
+client lo condividono. Se invece WSJT-X apre direttamente la porta seriale,
+un secondo programma non può usarla: è il caso in cui va spostato su
+“Hamlib NET rigctl”.
+
+Per sicurezza la frequenza **non viene cambiata mentre la radio trasmette**
+(viene letto il PTT) e le operazioni hanno un timeout breve: se la radio è
+spenta o scollegata l'app avvisa senza bloccarsi.
+
 ## Scorciatoie da tastiera
 
 | Tasto | Azione |
