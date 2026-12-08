@@ -444,6 +444,13 @@ class MainWindow(QMainWindow):
             self._on_voice_engine_changed)
         form.addRow("Tipo di voce:", self.voice_engine_combo)
 
+        self.voice_engine_status = QLabel("")
+        self.voice_engine_status.setStyleSheet(
+            "color: #8d9099; font-size: 11px;")
+        self.voice_engine_status.setWordWrap(True)
+        form.addRow(self.voice_engine_status)
+        self._update_voice_engine_status()
+
         audio_row = QWidget()
         audio_layout = QHBoxLayout(audio_row)
         audio_layout.setContentsMargins(0, 0, 0, 0)
@@ -1165,6 +1172,7 @@ class MainWindow(QMainWindow):
         self.voice_engine_combo.blockSignals(False)
         self.alert_sounds.set_voice_engine(
             self.voice_engine_combo.currentData() or "system")
+        self._update_voice_engine_status()
 
         rig_enabled = settings.value("rig/enabled", False, type=bool)
         self.rig_cb.setChecked(rig_enabled)
@@ -1692,6 +1700,31 @@ class MainWindow(QMainWindow):
         engine = self.voice_engine_combo.currentData() or "system"
         QSettings().setValue("alerts/voice_engine", engine)
         self.alert_sounds.set_voice_engine(engine)
+        self._update_voice_engine_status()
+
+    def _update_voice_engine_status(self):
+        """Spiega se la voce scelta è davvero disponibile in questa esecuzione."""
+        if not hasattr(self, "voice_engine_status"):
+            return
+        engine = self.voice_engine_combo.currentData() or "system"
+        if engine == "piper":
+            if AlertSounds.piper_available():
+                self.voice_engine_status.setText(
+                    "✓ Voce neurale Serena pronta, sintetizzata offline.")
+                self.voice_engine_status.setStyleSheet(
+                    "color: #2e9e8b; font-size: 11px;")
+            else:
+                self.voice_engine_status.setText(
+                    "Piper non disponibile in questa esecuzione: verrà usata "
+                    "la voce di sistema. È inclusa nei pacchetti AppImage e "
+                    "Windows.")
+                self.voice_engine_status.setStyleSheet(
+                    "color: #d9a441; font-size: 11px;")
+        else:
+            self.voice_engine_status.setText(
+                "Usa la voce del sistema operativo (nessun download).")
+            self.voice_engine_status.setStyleSheet(
+                "color: #8d9099; font-size: 11px;")
 
     def _on_sound_action_toggled(self, checked):
         QSettings().setValue("alerts/sound_enabled", checked)
@@ -1712,6 +1745,16 @@ class MainWindow(QMainWindow):
         self.alert_sounds.set_volume(value / 100.0)
 
     def _test_audio(self):
+        engine = self.voice_engine_combo.currentData() or "system"
+        if not self.voice_cb.isChecked():
+            message = "Prova: solo segnale sonoro (voce disattivata)"
+        elif engine == "piper" and AlertSounds.piper_available():
+            message = "Prova voce: Piper Serena"
+        elif engine == "piper":
+            message = "Piper non disponibile: prova con la voce di sistema"
+        else:
+            message = "Prova voce: sintesi del sistema"
+        self.statusBar().showMessage(message, 5000)
         self.alert_sounds.test(self.voice_cb.isChecked())
 
     def _notify_alert(self, spot, others: int = 0):
@@ -2125,6 +2168,7 @@ class MainWindow(QMainWindow):
         self.voice_engine_combo.blockSignals(True)
         self.voice_engine_combo.setCurrentIndex(engine_idx)
         self.voice_engine_combo.blockSignals(False)
+        self._update_voice_engine_status()
         for widget in (self.sound_cb, self.voice_cb, self.volume_slider):
             widget.blockSignals(False)
         self.rig_cb.setChecked(s.value("rig/enabled", False, type=bool))

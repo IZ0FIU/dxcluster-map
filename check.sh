@@ -42,6 +42,8 @@ assert w.adif_path_edit is not None, "campo ADIF mancante"
 assert w.sound_cb is not None and w.voice_cb is not None, "opzioni audio mancanti"
 assert w.voice_engine_combo is not None, "selettore voce mancante"
 assert w.voice_engine_combo.count() == 2, "motori vocali mancanti"
+assert w.voice_engine_status is not None, "stato voce mancante"
+assert w.voice_engine_status.text(), "stato voce vuoto"
 
 # Impostazioni a schede laterali e menu riorganizzato
 assert set(w.settings_pages) == {
