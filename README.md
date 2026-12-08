@@ -86,6 +86,9 @@ python3 -m venv .venv
   locator, rotta a grande cerchio verso il target
 - **Interfaccia** — tema scuro/chiaro, dock spostabili, orologio UTC nella
   barra di stato, icona nel system tray
+- **Impostazioni a schede** — un unico dialogo con sezioni *Stazione*, *Log
+  ADIF*, *Avvisi*, *Filtri*, *Radio*, *Sorgenti* e *Aggiornamenti*; il menu
+  omonimo apre direttamente la sezione scelta
 
 ## Passaggi satelliti
 

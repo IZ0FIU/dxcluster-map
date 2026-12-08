@@ -42,6 +42,27 @@ assert w.adif_path_edit is not None, "campo ADIF mancante"
 assert w.sound_cb is not None and w.voice_cb is not None, "opzioni audio mancanti"
 assert w.voice_engine_combo is not None, "selettore voce mancante"
 assert w.voice_engine_combo.count() == 2, "motori vocali mancanti"
+
+# Impostazioni a schede laterali e menu riorganizzato
+assert set(w.settings_pages) == {
+    "stazione", "adif", "avvisi", "filtri", "radio", "sorgenti",
+    "aggiornamenti"}, "pagine impostazioni mancanti"
+assert w.settings_stack.count() == len(w.settings_pages), \
+    "schede impostazioni non allineate"
+w._show_settings_page("radio")
+assert w.settings_stack.currentIndex() == w.settings_pages["radio"], \
+    "selezione pagina Radio errata"
+assert w.settings_list.currentRow() == w.settings_pages["radio"], \
+    "barra laterale non sincronizzata"
+assert w.new_spots_action is not None and w.rig_action is not None, \
+    "menu Filtri/Radio incompleto"
+assert w.new_spots_cb.parent() is not None, "filtro spot nuovi fuori pagina"
+# Il toggle del menu deve restare sincronizzato con la casella nelle impostazioni
+_prev_new_spots = w.new_spots_cb.isChecked()
+w.new_spots_action.setChecked(not _prev_new_spots)
+assert w.new_spots_cb.isChecked() is (not _prev_new_spots), \
+    "menu Filtri e impostazioni non sincronizzati"
+w.new_spots_action.setChecked(_prev_new_spots)
 w.alert_sounds.set_voice_engine("piper")
 assert w.alert_sounds._engine_name == "piper", "motore Piper non selezionato"
 w.alert_sounds.set_voice_engine("system")

@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QMainWindow, QMenu, QSplitter, QStatusBar, QSystemTrayIcon, QVBoxLayout,
     QWidget, QStackedWidget, QPushButton, QFormLayout, QToolButton, QWidgetAction,
     QSlider, QDialog, QTextEdit, QSpinBox, QDialogButtonBox, QScrollArea, QFrame,
-    QDockWidget, QMessageBox, QFileDialog
+    QDockWidget, QMessageBox, QFileDialog, QListWidget, QListWidgetItem
 )
 
 from adif_log import (AdifLog, NEW_BAND, NEW_CALL, NEW_COUNTRY, WORKED,
@@ -352,12 +352,30 @@ class MainWindow(QMainWindow):
         return bar
 
     def _build_settings_dialog(self):
-        """Dialogo ⚙ Impostazioni: stazione, log ADIF, avvisi, sorgenti."""
+        """Dialogo ⚙ Impostazioni: sezioni a schede laterali."""
         self.settings_dialog = QDialog(self)
         self.settings_dialog.setWindowTitle("Impostazioni")
-        form = QFormLayout(self.settings_dialog)
+        self.settings_dialog.resize(780, 580)
 
-        form.addRow(QLabel("Stazione"))
+        outer = QVBoxLayout(self.settings_dialog)
+        body = QHBoxLayout()
+        outer.addLayout(body, 1)
+
+        self.settings_list = QListWidget()
+        self.settings_list.setFixedWidth(170)
+        self.settings_list.setUniformItemSizes(True)
+        body.addWidget(self.settings_list)
+
+        self.settings_stack = QStackedWidget()
+        body.addWidget(self.settings_stack, 1)
+
+        self.settings_pages = {}
+        self._settings_page_keys = []
+        self.settings_list.currentRowChanged.connect(
+            self._on_settings_page_changed)
+
+        # --- Stazione ---
+        form = self._settings_page("stazione", "Stazione")
         self.locator_edit = QLineEdit()
         self.locator_edit.setPlaceholderText("es. JN45")
         self.locator_edit.setMaxLength(6)
@@ -376,13 +394,17 @@ class MainWindow(QMainWindow):
         self.unit_combo.addItem("km", userData="km")
         self.unit_combo.addItem("miglia", userData="mi")
         form.addRow("Unità distanza:", self.unit_combo)
+        form.addRow(self._settings_hint(
+            "Il nominativo e il locator servono per distanze, rotta e avvisi."))
 
-        form.addRow(QLabel("Log ADIF (worked-before)"))
+        # --- Log ADIF ---
+        form = self._settings_page("adif", "Log ADIF")
         adif_row = QWidget()
         adif_layout = QHBoxLayout(adif_row)
         adif_layout.setContentsMargins(0, 0, 0, 0)
         self.adif_path_edit = QLineEdit()
-        self.adif_path_edit.setPlaceholderText("es. ~/.local/share/WSJT-X/wsjtx_log.adi")
+        self.adif_path_edit.setPlaceholderText(
+            "es. ~/.local/share/WSJT-X/wsjtx_log.adi")
         self.adif_path_edit.setToolTip(
             "Log ADIF di WSJT-X: gli spot già a log vengono marcati B4 e i "
             "nuovi DXCC/bande sono evidenziati")
@@ -396,8 +418,12 @@ class MainWindow(QMainWindow):
         self.adif_status_label.setStyleSheet("color: #8d9099; font-size: 11px;")
         self.adif_status_label.setWordWrap(True)
         form.addRow(self.adif_status_label)
+        form.addRow(self._settings_hint(
+            "Gli spot già a log vengono marcati B4; i nuovi DXCC o bande "
+            "sono evidenziati."))
 
-        form.addRow(QLabel("Avvisi"))
+        # --- Avvisi ---
+        form = self._settings_page("avvisi", "Avvisi")
         self.sound_cb = QCheckBox("Segnale sonoro")
         self.voice_cb = QCheckBox("Voce (sintesi vocale)")
         form.addRow(self.sound_cb)
@@ -431,8 +457,45 @@ class MainWindow(QMainWindow):
         self.audio_test_btn.clicked.connect(self._test_audio)
         audio_layout.addWidget(self.audio_test_btn)
         form.addRow(audio_row)
+        form.addRow(self._settings_hint(
+            "Gli alert per nominativo si impostano nella barra sopra la mappa "
+            "o da Filtri → Modifica alert."))
 
-        form.addRow(QLabel("Radio (Hamlib)"))
+        # --- Filtri ---
+        form = self._settings_page("filtri", "Filtri")
+        self.new_spots_cb = QCheckBox("Mostra solo gli spot nuovi")
+        self.new_spots_cb.setToolTip(
+            "Nasconde gli spot più vecchi del limite indicato qui sotto.")
+        form.addRow(self.new_spots_cb)
+
+        age_widget = QWidget()
+        ah = QHBoxLayout(age_widget)
+        ah.setContentsMargins(0, 0, 0, 0)
+        ah.addWidget(QLabel("Età massima:"))
+        self.age_slider = QSlider(Qt.Horizontal)
+        self.age_slider.setRange(1, 30)
+        self.age_slider.setValue(5)
+        self.age_slider.setToolTip("Età massima degli spot \"nuovi\" (minuti)")
+        ah.addWidget(self.age_slider, 1)
+        self.age_label = QLabel("5m")
+        ah.addWidget(self.age_label)
+        form.addRow(age_widget)
+
+        alert_row = QWidget()
+        alert_layout = QHBoxLayout(alert_row)
+        alert_layout.setContentsMargins(0, 0, 0, 0)
+        self.alert_settings_btn = QPushButton("🔔 Modifica alert…")
+        self.alert_settings_btn.clicked.connect(self._focus_alert_edit)
+        alert_layout.addWidget(self.alert_settings_btn)
+        alert_layout.addStretch(1)
+        form.addRow("Alert:", alert_row)
+        form.addRow(self._settings_hint(
+            "Banda, modo e continente si scelgono nella barra dei filtri "
+            "sopra la mappa. Queste modifiche si applicano subito, anche "
+            "senza premere OK."))
+
+        # --- Radio ---
+        form = self._settings_page("radio", "Radio (Hamlib)")
         self.rig_cb = QCheckBox(
             "Sintonizza la radio con doppio clic sugli spot")
         self.rig_cb.setToolTip(
@@ -461,38 +524,35 @@ class MainWindow(QMainWindow):
         form.addRow("rigctld:", rig_row)
 
         self.rig_mode_cb = QCheckBox(
-            "Imposta anche il modo (USB/CW/FM…), non solo la frequenza")
+            "Imposta anche il modo (USB-D/CW/FM…), non solo la frequenza")
         self.rig_mode_cb.setToolTip(
             "Con WSJT-X è preferibile lasciarlo disattivato: il modo Data/Pkt "
-            "viene gestito dal programma digitale.")
+            "viene gestito dal programma digitale. I modi digitali usano USB-D.")
         form.addRow(self.rig_mode_cb)
 
         self.rig_status_label = QLabel("")
         self.rig_status_label.setStyleSheet("color: #8d9099; font-size: 11px;")
         self.rig_status_label.setWordWrap(True)
         form.addRow(self.rig_status_label)
+        form.addRow(self._settings_hint(
+            "Il doppio clic invia la frequenza; la radio non viene "
+            "sintonizzata mentre trasmette."))
 
-        form.addRow(QLabel("Aggiornamenti"))
-        self.updates_cb = QCheckBox(
-            "Controlla le nuove versioni all'avvio")
-        self.updates_cb.setToolTip(
-            "Una richiesta a GitHub all'avvio; se c'è una nuova release "
-            "compare un avviso con il link per scaricarla.")
-        form.addRow(self.updates_cb)
-
-        form.addRow(QLabel("Sorgenti"))
+        # --- Sorgenti ---
+        form = self._settings_page("sorgenti", "Sorgenti")
         self.pskr_edit = QLineEdit()
         self.pskr_edit.setMaxLength(16)
-        self.pskr_edit.setText(QSettings().value("user/pskr_receiver", "IZ0FIU", type=str))
+        self.pskr_edit.setText(QSettings().value(
+            "user/pskr_receiver", "IZ0FIU", type=str))
         self.pskr_edit.setToolTip(
             "Nominativo ricevitore per la sorgente \"PSK Reporter\":\n"
-            "le ricezioni caricate da WSJT-X con questa spunta attiva"
-        )
+            "le ricezioni caricate da WSJT-X con questa spunta attiva")
         form.addRow("Nominativo PSK Reporter:", self.pskr_edit)
 
         self.port_spin = QSpinBox()
         self.port_spin.setRange(1024, 65535)
-        self.port_spin.setValue(QSettings().value("source/wsjtx_port", 2237, type=int))
+        self.port_spin.setValue(QSettings().value(
+            "source/wsjtx_port", 2237, type=int))
         self.port_spin.setToolTip(
             "Porta UDP su cui l'app riceve le decodifiche di WSJT-X\n"
             "(Settings > Reporting > UDP Server di WSJT-X)"
@@ -508,14 +568,74 @@ class MainWindow(QMainWindow):
             "(es. WavelogGate) deve continuare a ricevere gli stessi dati:\n"
             "quel programma va però spostato su una porta diversa."
         )
-        self.relay_edit.setText(QSettings().value("source/relay_targets", "", type=str))
+        self.relay_edit.setText(QSettings().value(
+            "source/relay_targets", "", type=str))
         form.addRow("Inoltra a:", self.relay_edit)
 
+        # --- Aggiornamenti ---
+        form = self._settings_page("aggiornamenti", "Aggiornamenti")
+        self.updates_cb = QCheckBox(
+            "Controlla le nuove versioni all'avvio")
+        self.updates_cb.setToolTip(
+            "Una richiesta a GitHub all'avvio; se c'è una nuova release "
+            "compare un avviso con il link per scaricarla.")
+        form.addRow(self.updates_cb)
+
+        version_label = QLabel(f"Versione installata: v{__version__}")
+        version_label.setStyleSheet("color: #8d9099; font-size: 11px;")
+        form.addRow(version_label)
+        form.addRow(self._settings_hint(
+            "Il controllo non scarica nulla: apre solo la pagina della "
+            "release nel browser. Puoi silenziarlo per una singola versione."))
+
         btns = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+            QDialogButtonBox.StandardButton.Ok
+            | QDialogButtonBox.StandardButton.Cancel)
         btns.accepted.connect(self._apply_settings)
         btns.rejected.connect(self._cancel_settings)
-        form.addRow(btns)
+        outer.addWidget(btns)
+
+        self._show_settings_page(
+            QSettings().value("ui/settings_page", "stazione", type=str))
+
+    # ---------- Pagine delle Impostazioni ----------
+    def _settings_page(self, key, title):
+        """Crea una pagina del dialogo e la registra nella barra laterale."""
+        page = QWidget()
+        form = QFormLayout(page)
+        form.setContentsMargins(16, 14, 16, 14)
+        form.setSpacing(9)
+        heading = QLabel(title)
+        heading.setStyleSheet("font-size: 15px; font-weight: bold;")
+        form.addRow(heading)
+        self.settings_list.addItem(QListWidgetItem(title))
+        self.settings_stack.addWidget(page)
+        self.settings_pages[key] = self.settings_stack.count() - 1
+        self._settings_page_keys.append(key)
+        return form
+
+    @staticmethod
+    def _settings_hint(text):
+        label = QLabel(text)
+        label.setWordWrap(True)
+        label.setStyleSheet("color: #8d9099; font-size: 11px;")
+        return label
+
+    def _on_settings_page_changed(self, index):
+        if not (0 <= index < self.settings_stack.count()):
+            return
+        self.settings_stack.setCurrentIndex(index)
+        if index < len(self._settings_page_keys):
+            QSettings().setValue(
+                "ui/settings_page", self._settings_page_keys[index])
+
+    def _show_settings_page(self, key):
+        index = self.settings_pages.get(key, 0)
+        self.settings_list.blockSignals(True)
+        self.settings_list.setCurrentRow(index)
+        self.settings_list.blockSignals(False)
+        self.settings_stack.setCurrentIndex(index)
+        QSettings().setValue("ui/settings_page", key)
 
     def _build_menus(self):
         mb = self.menuBar()
@@ -550,36 +670,44 @@ class MainWindow(QMainWindow):
         act_fullmap.triggered.connect(self._toggle_full_map)
         m_view.addAction(act_fullmap)
 
-        # Filtri
+        # Filtri (solo filtri: le preferenze stanno in Impostazioni)
         m_filters = mb.addMenu("&Filtri")
-        self.new_spots_cb = QCheckBox("Solo spot nuovi")
-        self._add_menu_widget(m_filters, self.new_spots_cb)
-        age_widget = QWidget()
-        ah = QHBoxLayout(age_widget)
-        ah.setContentsMargins(8, 2, 8, 2)
-        ah.addWidget(QLabel("Età max \u00abnuovi\u00bb:"))
-        # Slider età massima spot (10): da 1 a 30 minuti
-        self.age_slider = QSlider(Qt.Horizontal)
-        self.age_slider.setRange(1, 30)
-        self.age_slider.setValue(5)
-        self.age_slider.setToolTip("Età massima degli spot \"nuovi\" (minuti)")
-        ah.addWidget(self.age_slider, 1)
-        self.age_label = QLabel("5m")
-        ah.addWidget(self.age_label)
-        self._add_menu_widget(m_filters, age_widget)
+        self.new_spots_action = QAction("Solo spot nuovi", self)
+        self.new_spots_action.setCheckable(True)
+        self.new_spots_action.toggled.connect(
+            self._on_new_spots_action_toggled)
+        m_filters.addAction(self.new_spots_action)
+        self.age_action = QAction("Età massima: 5 min…", self)
+        self.age_action.triggered.connect(
+            lambda: self._open_settings_page("filtri"))
+        m_filters.addAction(self.age_action)
         m_filters.addSeparator()
         act_alerts = QAction("🔔 Modifica alert… (Ctrl+F)", self)
         act_alerts.triggered.connect(self._focus_alert_edit)
         m_filters.addAction(act_alerts)
         m_filters.addSeparator()
-        self.sound_action = QAction("🔔 Avvisi sonori", self)
-        self.sound_action.setCheckable(True)
-        self.sound_action.toggled.connect(self._on_sound_action_toggled)
-        m_filters.addAction(self.sound_action)
-        self.voice_action = QAction("🗣 Voce negli avvisi", self)
-        self.voice_action.setCheckable(True)
-        self.voice_action.toggled.connect(self._on_voice_action_toggled)
-        m_filters.addAction(self.voice_action)
+        act_all_filters = QAction("Tutti i filtri…", self)
+        act_all_filters.triggered.connect(
+            lambda: self._open_settings_page("filtri"))
+        m_filters.addAction(act_all_filters)
+
+        # Radio
+        m_radio = mb.addMenu("&Radio")
+        self.rig_action = QAction("Sintonizza con doppio clic", self)
+        self.rig_action.setCheckable(True)
+        self.rig_action.toggled.connect(self._on_rig_action_toggled)
+        m_radio.addAction(self.rig_action)
+        act_tune = QAction("📻 Sintonizza spot selezionato", self)
+        act_tune.triggered.connect(self._tune_current_spot)
+        m_radio.addAction(act_tune)
+        m_radio.addSeparator()
+        act_rig_test = QAction("Prova connessione…", self)
+        act_rig_test.triggered.connect(self._open_rig_test)
+        m_radio.addAction(act_rig_test)
+        act_rig_settings = QAction("Impostazioni radio…", self)
+        act_rig_settings.triggered.connect(
+            lambda: self._open_settings_page("radio"))
+        m_radio.addAction(act_rig_settings)
 
         # Satelliti
         m_sat = mb.addMenu("🛰 &Satelliti")
@@ -601,6 +729,21 @@ class MainWindow(QMainWindow):
 
         # Impostazioni
         m_settings = mb.addMenu("&Impostazioni")
+        settings_pages = [
+            ("Stazione…", "stazione"),
+            ("Log ADIF…", "adif"),
+            ("Avvisi…", "avvisi"),
+            ("Filtri…", "filtri"),
+            ("Radio…", "radio"),
+            ("Sorgenti…", "sorgenti"),
+            ("Aggiornamenti…", "aggiornamenti"),
+        ]
+        for label, key in settings_pages:
+            act = QAction(label, self)
+            act.triggered.connect(
+                lambda _checked=False, k=key: self._open_settings_page(k))
+            m_settings.addAction(act)
+        m_settings.addSeparator()
         act_settings = QAction("⚙ Apri impostazioni…", self)
         act_settings.triggered.connect(self._open_settings)
         m_settings.addAction(act_settings)
@@ -1022,10 +1165,13 @@ class MainWindow(QMainWindow):
         self.voice_engine_combo.blockSignals(False)
         self.alert_sounds.set_voice_engine(
             self.voice_engine_combo.currentData() or "system")
-        self.sound_action.setChecked(sound_on)
 
-        self.rig_cb.setChecked(
-            settings.value("rig/enabled", False, type=bool))
+        rig_enabled = settings.value("rig/enabled", False, type=bool)
+        self.rig_cb.setChecked(rig_enabled)
+        if hasattr(self, "rig_action"):
+            self.rig_action.blockSignals(True)
+            self.rig_action.setChecked(rig_enabled)
+            self.rig_action.blockSignals(False)
         self.rig_host_edit.setText(
             settings.value("rig/host", "127.0.0.1", type=str))
         self.rig_port_spin.setValue(
@@ -1034,7 +1180,6 @@ class MainWindow(QMainWindow):
             settings.value("rig/set_mode", False, type=bool))
         self.updates_cb.setChecked(
             settings.value("updates/check", True, type=bool))
-        self.voice_action.setChecked(voice_on)
             
         saved_theme = settings.value("ui/dark_theme", False, type=bool)
         self.theme_cb.setChecked(saved_theme)
@@ -1042,12 +1187,19 @@ class MainWindow(QMainWindow):
 
         saved_new_spots = settings.value("filters/new_spots", False, type=bool)
         self.new_spots_cb.setChecked(saved_new_spots)
+        if hasattr(self, "new_spots_action"):
+            self.new_spots_action.blockSignals(True)
+            self.new_spots_action.setChecked(saved_new_spots)
+            self.new_spots_action.blockSignals(False)
 
         saved_minutes = settings.value("filters/new_minutes", 5, type=int)
         self.age_slider.blockSignals(True)
         self.age_slider.setValue(max(1, min(30, saved_minutes)))
         self.age_slider.blockSignals(False)
         self.age_label.setText(f"{self.age_slider.value()}m")
+        if hasattr(self, "age_action"):
+            self.age_action.setText(
+                f"Età massima: {self.age_slider.value()} min…")
 
         saved_legend = settings.value("ui/map_legend", False, type=bool)
         self.legend_cb.setChecked(saved_legend)
@@ -1131,10 +1283,22 @@ class MainWindow(QMainWindow):
 
     def _on_new_spots_toggled(self, checked):
         QSettings().setValue("filters/new_spots", checked)
+        if hasattr(self, "new_spots_action"):
+            self.new_spots_action.blockSignals(True)
+            self.new_spots_action.setChecked(checked)
+            self.new_spots_action.blockSignals(False)
         self._apply_filter()
+
+    def _on_new_spots_action_toggled(self, checked):
+        self.new_spots_cb.blockSignals(True)
+        self.new_spots_cb.setChecked(checked)
+        self.new_spots_cb.blockSignals(False)
+        self._on_new_spots_toggled(checked)
 
     def _on_age_changed(self, value):
         self.age_label.setText(f"{value}m")
+        if hasattr(self, "age_action"):
+            self.age_action.setText(f"Età massima: {value} min…")
         QSettings().setValue("filters/new_minutes", value)
         self._apply_filter()
 
@@ -1625,6 +1789,13 @@ class MainWindow(QMainWindow):
         self._show_spot_details(spot)
 
     # ---------- Radio (Hamlib rigctld) ----------
+    def _on_rig_action_toggled(self, checked):
+        QSettings().setValue("rig/enabled", checked)
+        if hasattr(self, "rig_cb"):
+            self.rig_cb.blockSignals(True)
+            self.rig_cb.setChecked(checked)
+            self.rig_cb.blockSignals(False)
+
     def _on_spot_activated(self, spot):
         """Doppio clic sullo spot: sintonizza la radio."""
         self._tune_radio(spot)
@@ -1872,7 +2043,22 @@ class MainWindow(QMainWindow):
 
     # ---------- Dialogo Impostazioni ----------
     def _open_settings(self):
+        self._show_settings_page(QSettings().value(
+            "ui/settings_page", "stazione", type=str))
         self.settings_dialog.show()
+        self.settings_dialog.raise_()
+        self.settings_dialog.activateWindow()
+
+    def _open_settings_page(self, page):
+        """Apre il dialogo direttamente sulla sezione richiesta."""
+        self._show_settings_page(page)
+        self.settings_dialog.show()
+        self.settings_dialog.raise_()
+        self.settings_dialog.activateWindow()
+
+    def _open_rig_test(self):
+        self._open_settings_page("radio")
+        QTimer.singleShot(50, self._test_rig)
 
     def _apply_settings(self):
         """OK: applica e salva stazione, log ADIF, avvisi e sorgenti."""
@@ -1897,6 +2083,10 @@ class MainWindow(QMainWindow):
                              or "127.0.0.1")
         QSettings().setValue("rig/port", self.rig_port_spin.value())
         QSettings().setValue("rig/set_mode", self.rig_mode_cb.isChecked())
+        if hasattr(self, "rig_action"):
+            self.rig_action.blockSignals(True)
+            self.rig_action.setChecked(self.rig_cb.isChecked())
+            self.rig_action.blockSignals(False)
         QSettings().setValue("updates/check", self.updates_cb.isChecked())
 
         new_adif = self.adif_path_edit.text().strip()
@@ -1938,6 +2128,10 @@ class MainWindow(QMainWindow):
         for widget in (self.sound_cb, self.voice_cb, self.volume_slider):
             widget.blockSignals(False)
         self.rig_cb.setChecked(s.value("rig/enabled", False, type=bool))
+        if hasattr(self, "rig_action"):
+            self.rig_action.blockSignals(True)
+            self.rig_action.setChecked(self.rig_cb.isChecked())
+            self.rig_action.blockSignals(False)
         self.rig_host_edit.setText(s.value("rig/host", "127.0.0.1", type=str))
         self.rig_port_spin.setValue(s.value("rig/port", 4532, type=int))
         self.rig_mode_cb.setChecked(s.value("rig/set_mode", False, type=bool))
