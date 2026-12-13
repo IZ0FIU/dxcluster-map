@@ -305,6 +305,64 @@ if _prev_skip is None:
 else:
     _qs.setValue("updates/skipped_version", _prev_skip)
 
+# Cambio sorgente Cluster → WSJT-X: le decodifiche non devono essere
+# nascoste dai filtri del cluster e la lista deve separare i due blocchi
+# con una riga rossa.
+from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+from models import Spot as _RealSpot
+_now = _dt.now(_tz.utc)
+_prev_all = list(w.all_spots)
+_prev_src = w.data_source
+_prev_switches = list(getattr(w, "_source_switches", []))
+_prev_bands = {n: cb.isChecked() for n, cb in w.band_checkboxes.items()}
+_prev_continent = w.current_continent
+for _cb in w.band_checkboxes.values():
+    _cb.blockSignals(True)
+    _cb.setChecked(False)
+w.band_checkboxes["30m"].setChecked(True)
+w.current_continent = "EU"
+_old = _RealSpot(spotter="SPOTTER", dx_call="OLD1X", freq_khz=10130.0,
+                 mode="CW", comment="vecchio spot cluster",
+                 timestamp=_now - _td(minutes=10), source="cluster")
+_new = _RealSpot(spotter="WSJT-X", dx_call="NEW1X", freq_khz=14074.0,
+                 mode="FT8", comment="CQ NEW1X JO32",
+                 timestamp=_now - _td(seconds=5), source="wsjtx")
+w.all_spots = [_old]
+w._source_switches = [(_now - _td(minutes=1),
+                       "— cambio sorgente: Decodifiche WSJT-X —")]
+w.data_source = "wsjtx"
+w._on_wsjtx_decode(_new)
+w._flush_filter_refresh()
+assert _new in w._current_filtered_view(), \
+    "decodifica WSJT-X nascosta dai filtri del cluster"
+assert w.spot_list.rowCount() == 3, "riga separatore sorgente mancante"
+assert w.spot_list._separator_rows, "nessuna riga separatore registrata"
+_sep_row = w.spot_list._separator_rows[0]
+assert "WSJT-X" in (w.spot_list.item(_sep_row, 0).text() or ""), \
+    "testo separatore sorgente errato"
+assert w.spot_list._spot_at_row(_sep_row) is None, \
+    "la riga separatore non deve corrispondere a uno spot"
+assert w.spot_list._spot_at_row(_sep_row + 1) is _old, \
+    "mappatura righe dopo il separatore errata"
+w.all_spots = _prev_all
+w._source_switches = _prev_switches
+w.data_source = _prev_src
+for _n, _v in _prev_bands.items():
+    w.band_checkboxes[_n].blockSignals(True)
+    w.band_checkboxes[_n].setChecked(_v)
+    w.band_checkboxes[_n].blockSignals(False)
+w.current_continent = _prev_continent or None
+w._apply_filter()
+
+# Colonne della lista: trascinabili e ultima a riempimento
+from PySide6.QtWidgets import QHeaderView as _HQ
+_hdr = w.spot_list.horizontalHeader()
+assert _hdr.sectionResizeMode(1) == _HQ.ResizeMode.Interactive, \
+    "colonna DX non ridimensionabile"
+assert _hdr.sectionResizeMode(7) == _HQ.ResizeMode.Stretch, \
+    "ultima colonna non a riempimento"
+assert not _hdr.stretchLastSection(), "stretch ultima sezione ancora attivo"
+
 print(f"   versione {__version__} — interfaccia OK")
 EOF
 

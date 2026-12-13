@@ -1,6 +1,7 @@
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont
-from PySide6.QtWidgets import QAbstractItemView, QTableWidget, QTableWidgetItem
+from PySide6.QtWidgets import (QAbstractItemView, QHeaderView, QTableWidget,
+                               QTableWidgetItem)
 
 from adif_log import NEW_BAND, NEW_CALL, NEW_COUNTRY, WORKED
 from models import spot_matches_alert
@@ -37,16 +38,39 @@ class SpotList(QTableWidget):
         self.setSortingEnabled(False)
 
         header = self.horizontalHeader()
-        header.setStretchLastSection(True)
-        self.setColumnWidth(0, 60)
-        self.setColumnWidth(1, 100)
-        self.setColumnWidth(2, 64)
-        self.setColumnWidth(3, 60)
-        self.setColumnWidth(4, 80)
-        self.setColumnWidth(5, 60)
-        self.setColumnWidth(6, 80)
+        # Colonne ridimensionabili trascinando il bordo: larghezze libere per
+        # le colonne dati, l'ultima (Commento) assorbe lo spazio restante.
+        # Niente stretch sull'ultima sezione in modalità Interactive: durante
+        # il trascinamento creava salti e impediva di allargare le colonne.
+        header.setMinimumSectionSize(36)
+        for col in range(len(COLUMNS) - 1):
+            header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
+        header.setSectionResizeMode(len(COLUMNS) - 1,
+                                    QHeaderView.ResizeMode.Stretch)
+        header.setStretchLastSection(False)
+        default_widths = [60, 100, 64, 60, 80, 60, 80]
+        saved_widths = []
+        try:
+            saved_widths = QSettings().value(
+                "ui/spot_column_widths", [], type=list) or []
+        except Exception:  # noqa: BLE001
+            saved_widths = []
+        for col, width in enumerate(default_widths):
+            if col < len(saved_widths):
+                try:
+                    width = max(36, int(saved_widths[col]))
+                except (TypeError, ValueError):
+                    pass
+            self.setColumnWidth(col, width)
+        self._save_widths_timer = QTimer(self)
+        self._save_widths_timer.setSingleShot(True)
+        self._save_widths_timer.setInterval(400)
+        self._save_widths_timer.timeout.connect(self._save_column_widths)
+        header.sectionResized.connect(self._on_section_resized)
 
         self._spots = []
+        self._row_spots = []
+        self._separator_rows = []
         self._alert_entries = []
         self._adif = None
         self.cellClicked.connect(self._on_cell_clicked)
@@ -60,10 +84,31 @@ class SpotList(QTableWidget):
         """Imposta il log ADIF per le verifiche worked-before."""
         self._adif = adif
 
-    def set_spots(self, spots):
-        self._spots = spots
+    def set_spots(self, spots, separators=None):
+        """Riempie la tabella; ``separators`` è una lista di (momento, testo).
+
+        Per ogni momento inserisce una riga rossa a tutta larghezza tra gli
+        spot più recenti e quelli precedenti (es. al cambio di sorgente:
+        sopra le decodifiche WSJT-X, sotto gli spot del cluster). La riga è
+        mostrata solo se ci sono spot su entrambi i lati.
+        """
+        self._spots = list(spots)
+        sep_by_index = {}
+        spots_list = self._spots
+        for when, text in (separators or []):
+            if when is None:
+                continue
+            for idx, s in enumerate(spots_list):
+                if s.timestamp is not None and s.timestamp < when:
+                    if 0 < idx < len(spots_list) and idx not in sep_by_index:
+                        sep_by_index[idx] = text or "— cambio sorgente —"
+                    break
+
+        self.clearSpans()
         self.setRowCount(0)
-        self.setRowCount(len(spots))
+        self.setRowCount(len(spots_list) + len(sep_by_index))
+        self._row_spots = []
+        self._separator_rows = []
 
         alert_bg = QColor(255, 176, 46, 46)  # ambra trasparente (tema scuro)
         dim = QColor("#777a82")
@@ -71,7 +116,11 @@ class SpotList(QTableWidget):
         dx_font = QFont("Monospace")
         dx_font.setBold(True)
 
-        for row, s in enumerate(spots):
+        row = 0
+        for spot_index, s in enumerate(spots_list):
+            if spot_index in sep_by_index:
+                self._add_separator_row(row, sep_by_index[spot_index])
+                row += 1
             ora = s.timestamp.strftime("%H:%M") if s.timestamp else "—"
             freq = f"{s.freq_khz:.1f}"
             comment = (s.comment or "")[:120]
@@ -136,10 +185,50 @@ class SpotList(QTableWidget):
                     tip = f"{flag} {tip}"
                 self.item(row, 6).setToolTip(tip)
 
+            self._row_spots.append(s)
+            row += 1
+
+    def _add_separator_row(self, row, text):
+        """Riga rossa a tutta larghezza che separa due blocchi di spot."""
+        item = QTableWidgetItem(text)
+        item.setTextAlignment(Qt.AlignCenter)
+        item.setForeground(QColor("#ffffff"))
+        item.setBackground(QColor("#b22222"))
+        f = QFont()
+        f.setBold(True)
+        item.setFont(f)
+        # Non selezionabile: un clic sulla riga non deve scegliere uno spot.
+        item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+        item.setToolTip("Separatore: gli spot sotto questa riga sono del blocco precedente")
+        self.setSpan(row, 0, 1, len(COLUMNS))
+        self.setItem(row, 0, item)
+        self.setRowHeight(row, 22)
+        self._row_spots.append(None)
+        self._separator_rows.append(row)
+
+    def _on_section_resized(self, _logical_index, _old_size, _new_size):
+        # Salvataggio differito: durante il trascinamento l'evento arriva di
+        # continuo e non deve rallentarlo scrivendo su disco a ogni pixel.
+        self._save_widths_timer.start()
+
+    def _save_column_widths(self):
+        widths = [self.columnWidth(col) for col in range(len(COLUMNS) - 1)]
+        try:
+            QSettings().setValue("ui/spot_column_widths", widths)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _spot_at_row(self, row):
+        if 0 <= row < len(self._row_spots):
+            return self._row_spots[row]
+        return None
+
     def _on_cell_clicked(self, row, _col):
-        if 0 <= row < len(self._spots):
-            self.spot_selected.emit(self._spots[row])
+        spot = self._spot_at_row(row)
+        if spot is not None:
+            self.spot_selected.emit(spot)
 
     def _on_cell_double_clicked(self, row, _col):
-        if 0 <= row < len(self._spots):
-            self.spot_activated.emit(self._spots[row])
+        spot = self._spot_at_row(row)
+        if spot is not None:
+            self.spot_activated.emit(spot)

@@ -106,6 +106,11 @@ class MainWindow(QMainWindow):
 
         # Sorgente dati: "cluster" (Spothole), "wsjtx" (UDP locale) o "pskr"
         self.data_source = "cluster"
+        # Momenti dei cambi sorgente: diventano righe rosse di separazione
+        # nella lista spot (sopra il blocco nuovo, sotto quello precedente).
+        self._source_switches = []
+        # Aggiornamento lista differito durante i burst di decodifiche WSJT-X
+        self._filter_refresh_pending = False
         self.wsjtx_listener = None
         self.wsjtx_last_status = {}
         self.pskr_provider = PSKReporterProvider(
@@ -1986,6 +1991,17 @@ class MainWindow(QMainWindow):
         self._activate_source(source)
 
     def _activate_source(self, source):
+        previous = getattr(self, "data_source", source)
+        if previous != source:
+            labels = {
+                "cluster": "Cluster",
+                "wsjtx": "Decodifiche WSJT-X",
+                "pskr": "PSK Reporter",
+            }
+            self._source_switches.append((
+                datetime.now(timezone.utc),
+                f"— cambio sorgente: {labels.get(source, source)} —"))
+            self._source_switches = self._source_switches[-5:]
         self.data_source = source
         # Ferma tutto ciò che non è la sorgente scelta
         if hasattr(self, "timer"):
@@ -2234,6 +2250,19 @@ class MainWindow(QMainWindow):
                 f"(Settings > Reporting > UDP Server)."
             )
 
+    # ---------- Aggiornamento differito della lista (burst WSJT-X) ----------
+    def _schedule_filter_refresh(self):
+        """Accoda un solo aggiornamento lista entro 600 ms (vedi sopra)."""
+        if getattr(self, "_filter_refresh_pending", False):
+            return
+        self._filter_refresh_pending = True
+        QTimer.singleShot(600, self._flush_filter_refresh)
+
+    def _flush_filter_refresh(self):
+        self._filter_refresh_pending = False
+        self._prune_spots()
+        self._apply_filter()
+
     def _on_wsjtx_decode(self, spot):
         """Nuova decodifica FT8/FT4/JT... via UDP (41)."""
         self._prune_spots()
@@ -2242,7 +2271,10 @@ class MainWindow(QMainWindow):
             self.all_spots = self.all_spots[: self.MAX_SPOTS_IN_MEMORY - 1]
         self.all_spots.append(spot)
         self.last_refresh_ts = time.monotonic()
-        self._apply_filter()
+        # A fine periodo FT8 arrivano decine di decodifiche insieme:
+        # ricostruire tabella e mappa per ciascuna rende l'interfaccia
+        # a scatti (anche trascinando le colonne). Aggiorna a raffica chiusa.
+        self._schedule_filter_refresh()
 
         # "Ti sta chiamando": avviso immediato, distinto dall'alert normale
         if getattr(spot, "calling_me", False):
@@ -2323,22 +2355,32 @@ class MainWindow(QMainWindow):
         alert_entries = self._get_alert_entries()
         self.spot_list.set_alerts(alert_entries)
         self.map.update_spots(filtered)
-        self.spot_list.set_spots(filtered)
+        self.spot_list.set_spots(
+            filtered,
+            separators=list(getattr(self, "_source_switches", [])))
         self._update_heat(filtered)
         self._update_status()
 
     def _current_filtered_view(self):
         filtered = self.all_spots
-        selected_bands = self._get_selected_bands()
-        
-        if len(selected_bands) < len(BANDS):
-            filtered = [s for s in filtered if s.band in selected_bands]
-            
-        if self.current_mode: 
-            filtered = [s for s in filtered if s.mode_category == self.current_mode]
-        if self.current_continent: 
-            filtered = [s for s in filtered if s.spotter_continent == self.current_continent]
-        
+
+        if self.data_source == "wsjtx":
+            # Le decodifiche locali non vanno filtrate con bande/modo/
+            # continente pensati per il cluster: arrivano su una sola banda
+            # (quella della radio) e non hanno il continente dello spotter.
+            # Con i filtri del cluster restavano tutte nascoste.
+            filtered = list(filtered)
+        else:
+            selected_bands = self._get_selected_bands()
+
+            if len(selected_bands) < len(BANDS):
+                filtered = [s for s in filtered if s.band in selected_bands]
+
+            if self.current_mode:
+                filtered = [s for s in filtered if s.mode_category == self.current_mode]
+            if self.current_continent:
+                filtered = [s for s in filtered if s.spotter_continent == self.current_continent]
+
         if self.new_spots_cb.isChecked():
             cutoff = datetime.now(timezone.utc) - timedelta(minutes=self.age_slider.value())
             filtered = [s for s in filtered if s.timestamp >= cutoff]
@@ -2358,8 +2400,10 @@ class MainWindow(QMainWindow):
             band_str = ", ".join(selected_bands)
 
         parts = [band_str]
-        if self.current_mode: parts.append(self.current_mode)
-        if self.current_continent: parts.append(f"spotter {self.current_continent}")
+        if self.data_source == "wsjtx":
+            parts = ["decodifiche WSJT-X"]
+        elif self.current_mode: parts.append(self.current_mode)
+        if self.data_source != "wsjtx" and self.current_continent: parts.append(f"spotter {self.current_continent}")
         if self.new_spots_cb.isChecked(): parts.append(f"solo nuovi ({self.age_slider.value()}m)")
         label = " / ".join(parts)
         

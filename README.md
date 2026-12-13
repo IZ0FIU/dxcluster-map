@@ -65,7 +65,10 @@ python3 -m venv .venv
 ## Funzioni principali
 
 - **Sorgenti dati** — Spothole (cluster web), WSJT-X via UDP locale (porta
-  2237) e PSK Reporter (polling ogni 10 minuti con backoff)
+  2237) e PSK Reporter (polling ogni 10 minuti con backoff); al cambio di
+  sorgente una **riga rossa** separa nella lista gli spot del blocco
+  precedente da quelli nuovi, e le decodifiche WSJT-X non sono nascoste dai
+  filtri banda/continente del cluster
 - **Ponte UDP** — inoltro byte-per-byte dei datagrammi WSJT-X ad altri
   programmi (es. WavelogGate) su una porta separata, per default
   `127.0.0.1:2238`
