@@ -26,8 +26,8 @@ from alerts_audio import AlertSounds
 from geo import (maidenhead_to_latlon, haversine_km, initial_bearing,
                  maidenhead_square_center, sunrise_sunset)
 from map_view import MapView, valid_call
-from models import BANDS, parse_alert_entries, spot_matches_alert
-from providers.spothole import SpotholeProvider
+from models import BANDS, Spot, parse_alert_entries, spot_matches_alert
+from providers.spothole import SpotholeProvider, XotaProvider
 from satellite_passes_dialog import SatellitePassesDialog
 from solar_dashboard import SolarDashboard
 from satellite_provider import SatelliteProvider, SatelliteTLE
@@ -68,6 +68,29 @@ CONTINENTS = [
     ("Oceania", "OC"), ("Antartide", "AN"),
 ]
 
+# QSY rapidi per banda (frequenze di dial più usate, kHz).
+# I modi digitali vengono inviati alla radio come USB-D (PKTUSB).
+QSY_PRESETS = {
+    "FT8": {"160m": 1842.0, "80m": 3573.0, "60m": 5357.0, "40m": 7074.0,
+            "30m": 10136.0, "20m": 14074.0, "17m": 18100.0, "15m": 21074.0,
+            "12m": 24915.0, "10m": 28074.0, "6m": 50280.0},
+    "FT4": {"160m": 1847.5, "80m": 3575.0, "60m": 5357.5, "40m": 7047.5,
+            "30m": 10140.0, "20m": 14080.0, "17m": 18104.0, "15m": 21080.0,
+            "12m": 24919.0, "10m": 28080.0, "6m": 50318.0},
+    "CW": {"160m": 1830.0, "80m": 3530.0, "40m": 7020.0, "30m": 10118.0,
+           "20m": 14020.0, "17m": 18086.0, "15m": 21025.0, "12m": 24895.0,
+           "10m": 28040.0, "6m": 50100.0},
+}
+
+
+def make_qsy_spot(band: str, mode: str):
+    """Spot sintetico per un QSY rapido (riusa il percorso di sintonia)."""
+    return Spot(
+        spotter="", dx_call=f"{band} {mode}",
+        freq_khz=QSY_PRESETS[mode][band], mode=mode,
+        comment="QSY rapido", timestamp=datetime.now(timezone.utc),
+        source="qsy")
+
 class MainWindow(QMainWindow):
     REFRESH_MS = 60_000
     ALERT_CHECK_MS = 10_000
@@ -83,6 +106,8 @@ class MainWindow(QMainWindow):
 
         # --- Stato ---
         self.provider = SpotholeProvider()
+        self.sota_provider = XotaProvider("SOTA")
+        self.pota_provider = XotaProvider("POTA")
         self.sat_provider = SatelliteProvider()
         self.all_spots = []
         self.current_mode = None
@@ -294,11 +319,14 @@ class MainWindow(QMainWindow):
         self.source_combo.addItem("Cluster (Spothole)", userData="cluster")
         self.source_combo.addItem("WSJT-X (UDP locale)", userData="wsjtx")
         self.source_combo.addItem("PSK Reporter (ricezioni)", userData="pskr")
+        self.source_combo.addItem("SOTA (attivazioni)", userData="sota")
+        self.source_combo.addItem("POTA (attivazioni)", userData="pota")
         self.source_combo.setMinimumWidth(170)
         self.source_combo.setToolTip(
             "Cluster: dati Spothole — WSJT-X: decodifiche via UDP locale — "
             "PSK Reporter: le tue ricezioni caricate da WSJT-X (richiede la spunta "
-            "\"Abilita rilevamento PSK Reporter\" in WSJT-X)"
+            "\"Abilita rilevamento PSK Reporter\" in WSJT-X) — "
+            "SOTA/POTA: attivazioni via Spothole (doppio clic per sintonizzare)"
         )
         h.addWidget(self._labeled_field("Modalità operativa", self.source_combo))
 
@@ -809,6 +837,19 @@ class MainWindow(QMainWindow):
         act_tune = QAction("📻 Sintonizza spot selezionato", self)
         act_tune.triggered.connect(self._tune_current_spot)
         m_radio.addAction(act_tune)
+        m_qsy = m_radio.addMenu("QSY rapidi")
+        self.qsy_actions = {}
+        for qmode in ("FT8", "FT4", "CW"):
+            sub = m_qsy.addMenu(qmode)
+            for band_name, _low, _high in BANDS:
+                if band_name not in QSY_PRESETS[qmode]:
+                    continue
+                freq = QSY_PRESETS[qmode][band_name]
+                act = sub.addAction(f"{band_name} — {freq:.1f} kHz")
+                act.triggered.connect(
+                    lambda _c=False, b=band_name, m=qmode:
+                    self._quick_qsy(b, m))
+                self.qsy_actions[(band_name, qmode)] = act
         m_radio.addSeparator()
         act_rig_test = QAction("Prova connessione…", self)
         act_rig_test.triggered.connect(self._open_rig_test)
@@ -2023,6 +2064,10 @@ class MainWindow(QMainWindow):
             return
         self._tune_radio(self.current_spot_detail)
 
+    def _quick_qsy(self, band, mode):
+        """Sintonia rapida su banda/modo preimpostati (menu Radio → QSY)."""
+        self._tune_radio(make_qsy_spot(band, mode))
+
     @staticmethod
     def _rig_settings():
         s = QSettings()
@@ -2166,6 +2211,8 @@ class MainWindow(QMainWindow):
                 "cluster": "Cluster",
                 "wsjtx": "Decodifiche WSJT-X",
                 "pskr": "PSK Reporter",
+                "sota": "SOTA",
+                "pota": "POTA",
             }
             self._source_switches.append((
                 datetime.now(timezone.utc),
@@ -2192,6 +2239,14 @@ class MainWindow(QMainWindow):
             )
             self._on_pskr_timer()
             self.pskr_timer.start()
+        elif self.data_source in ("sota", "pota"):
+            label = "SOTA" if self.data_source == "sota" else "POTA"
+            self.source_status_label.setText(
+                f"{label}: attivazioni in ascolto (aggiornamento ogni minuto)…"
+            )
+            if hasattr(self, "timer"):
+                self.timer.start(self.REFRESH_MS)
+                self.refresh()
         else:  # cluster
             self.source_status_label.setText("")
             if hasattr(self, "timer"):
@@ -2510,6 +2565,31 @@ class MainWindow(QMainWindow):
         if self.data_source == "pskr":
             self._on_pskr_timer()
             return
+        if self.data_source in ("sota", "pota"):
+            provider = (self.sota_provider if self.data_source == "sota"
+                        else self.pota_provider)
+            try:
+                new_spots = provider.fetch_spots(limit=500)
+                self._hide_error()
+            except Exception as e:
+                logging.error("Errore fetch %s: %s", self.data_source, e)
+                self._show_error(
+                    "Errore di rete: impossibile aggiornare gli spot. "
+                    "Riprovo tra 60 secondi.")
+                return
+            by_id = {s.id: s for s in self.all_spots}
+            for s in new_spots:
+                by_id[s.id] = s
+            cutoff = (datetime.now(timezone.utc)
+                      - timedelta(seconds=self.SPOT_TTL_SECONDS))
+            kept = [s for s in by_id.values() if s.timestamp >= cutoff]
+            if len(kept) > self.MAX_SPOTS_IN_MEMORY:
+                kept.sort(key=lambda s: s.timestamp, reverse=True)
+                kept = kept[:self.MAX_SPOTS_IN_MEMORY]
+            self.all_spots = kept
+            self.last_refresh_ts = time.monotonic()
+            self._apply_filter()
+            return
         selected_bands = self._get_selected_bands()
         extra = {}
         
@@ -2573,7 +2653,9 @@ class MainWindow(QMainWindow):
 
             if self.current_mode:
                 filtered = [s for s in filtered if s.mode_category == self.current_mode]
-            if self.current_continent:
+            # Il continente qui è quello dello spotter: per SOTA/POTA non ha
+            # senso (conta l'attivatore), come per le decodifiche WSJT-X.
+            if self.current_continent and self.data_source not in ("sota", "pota"):
                 filtered = [s for s in filtered if s.spotter_continent == self.current_continent]
 
         if self.new_spots_cb.isChecked():
@@ -2597,8 +2679,12 @@ class MainWindow(QMainWindow):
         parts = [band_str]
         if self.data_source == "wsjtx":
             parts = ["decodifiche WSJT-X"]
+        elif self.data_source in ("sota", "pota"):
+            parts = ["attivazioni SOTA" if self.data_source == "sota"
+                     else "attivazioni POTA"]
+            if self.current_mode: parts.append(self.current_mode)
         elif self.current_mode: parts.append(self.current_mode)
-        if self.data_source != "wsjtx" and self.current_continent: parts.append(f"spotter {self.current_continent}")
+        if self.data_source not in ("wsjtx", "sota", "pota") and self.current_continent: parts.append(f"spotter {self.current_continent}")
         if self.new_spots_cb.isChecked(): parts.append(f"solo nuovi ({self.age_slider.value()}m)")
         label = " / ".join(parts)
         

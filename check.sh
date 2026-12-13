@@ -458,6 +458,50 @@ assert w.telegram_cb is not None and w.ntfy_cb is not None, \
     "opzioni push telefono mancanti"
 assert w.push_test_btn is not None, "pulsante prova push mancante"
 
+# QSY rapidi: preset e azioni di menu
+assert main.QSY_PRESETS["FT8"]["20m"] == 14074.0, "QSY FT8 20m errato"
+assert main.QSY_PRESETS["CW"]["40m"] == 7020.0, "QSY CW 40m errato"
+_qsy = main.make_qsy_spot("15m", "FT4")
+assert _qsy.freq_khz == 21080.0 and _qsy.mode == "FT4", "spot QSY errato"
+assert ("20m", "FT8") in w.qsy_actions, "azione QSY di menu mancante"
+
+# Provider xOTA (SOTA/POTA via Spothole v3): parser su payload campioni
+from providers.spothole import XotaProvider as _Xota
+_xp = _Xota("POTA")
+_xs = _xp._to_spot({
+    "dx_call": "W2BY", "de_call": "W2AEW", "freq": 14045000.0,
+    "mode": "CW", "comment": "539 in NJ",
+    "time_iso": "2026-12-13T16:48:27+00:00", "time": 1797180507.0,
+    "dx_latitude": 36.0441, "dx_longitude": -85.5947,
+    "dx_country": "United States of America", "de_continent": "NA",
+    "activity_refs": [{"id": "US-2934", "name": "Burgess Falls State Park"}],
+})
+assert _xs is not None and _xs.source == "pota", "fonte POTA errata"
+assert _xs.freq_khz == 14045.0 and _xs.lat == 36.0441, "spot POTA errato"
+assert "US-2934" in _xs.comment, "riferimento parco assente nel commento"
+assert _xs.timestamp.year == 2026, "timestamp xOTA errato"
+
+# Filtro continente: non deve nascondere gli spot SOTA/POTA
+_prev_src2 = w.data_source
+_prev_bands2 = {n: cb.isChecked() for n, cb in w.band_checkboxes.items()}
+for _cb in w.band_checkboxes.values():
+    _cb.blockSignals(True)
+    _cb.setChecked(True)
+    _cb.blockSignals(False)
+w.data_source = "pota"
+w.current_continent = "EU"
+w.all_spots = [_xs]
+assert _xs in w._current_filtered_view(), \
+    "spot POTA nascosto dal filtro continente"
+w.all_spots = _prev_all
+w.data_source = _prev_src
+w.current_continent = _prev_continent or None
+for _n, _v in _prev_bands2.items():
+    w.band_checkboxes[_n].blockSignals(True)
+    w.band_checkboxes[_n].setChecked(_v)
+    w.band_checkboxes[_n].blockSignals(False)
+w._apply_filter()
+
 print(f"   versione {__version__} — interfaccia OK")
 EOF
 

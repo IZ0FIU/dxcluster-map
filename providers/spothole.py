@@ -146,3 +146,56 @@ class SpotholeProvider(SpotProvider):
             return dt
         except ValueError:
             return datetime.now(timezone.utc)
+
+
+class XotaProvider(SpotholeProvider):
+    """Spot xOTA (SOTA/POTA/…) dall'API v3 di Spothole.
+
+    Spothole aggrega i feed delle attivazioni e li arricchisce con
+    coordinate e riferimenti (vetta/parco): un'unica chiamata
+    ``/spots?activity=SOTA|POTA`` con deduplica lato server.
+    Doc: https://spothole.app/apidocs
+    """
+
+    BASE_URL = "https://spothole.app/api/v3"
+
+    def __init__(self, activity: str):
+        super().__init__(endpoint="/spots")
+        self.activity = activity.upper()
+        self.extra_params = {
+            "activity": self.activity,
+            "dedupe": "true",
+            "allow_qrt": "false",
+            "max_age": 3 * 3600,
+        }
+
+    def _to_spot(self, item: dict) -> Optional[Spot]:
+        spot = super()._to_spot(item)
+        if spot is None:
+            return None
+        # Timestamp: la v3 usa epoch (``time``) e ISO (``time_iso``)
+        iso = item.get("time_iso")
+        if iso:
+            spot.timestamp = self._parse_ts(iso)
+        elif isinstance(item.get("time"), (int, float)):
+            spot.timestamp = datetime.fromtimestamp(
+                float(item["time"]), tz=timezone.utc)
+        # Fonte e riferimento (vetta SOTA / parco POTA) nel commento
+        spot.source = self.activity.lower()
+        refs = item.get("activity_refs") or []
+        if refs and isinstance(refs[0], dict):
+            ref = refs[0]
+            label = " ".join(
+                p for p in (ref.get("id"), ref.get("name")) if p).strip()
+            if label:
+                base = (spot.comment or "").strip()
+                spot.comment = (f"{label} — {base}" if base
+                                else label)[:MAX_COMMENT_LEN]
+            # Coordinate del riferimento se il DX non le ha
+            if spot.lat is None and ref.get("latitude") is not None:
+                try:
+                    spot.lat = float(ref["latitude"])
+                    spot.lng = float(ref["longitude"])
+                except (TypeError, ValueError):
+                    pass
+        return spot
