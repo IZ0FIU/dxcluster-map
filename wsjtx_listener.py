@@ -155,6 +155,11 @@ class WSJTXListener(QObject):
         self._relay_socket = QUdpSocket(self) if self.relay_targets else None
         # Socket di sola uscita per i Reply verso WSJT-X
         self._reply_socket = QUdpSocket(self)
+        # Ultimo mittente WSJT-X (host, porta): la sua socket UDP è su una
+        # porta effimera, quindi Reply/Replay vanno rimandati al mittente
+        # dei datagrammi ricevuti, non alla nostra porta di ascolto.
+        self._peer_host = "127.0.0.1"
+        self._peer_port = 0
 
         self.socket = QUdpSocket(self)
         self.socket.readyRead.connect(self._read_ready)
@@ -180,13 +185,17 @@ class WSJTXListener(QObject):
     def send_reply(self, spot, mode_override=None) -> bool:
         """Invia a WSJT-X il Reply per questa decodifica (come doppio clic).
 
-        WSJT-X imposta il bersaglio della QSO; la trasmissione resta
-        comandata dai suoi controlli (Enable Tx)."""
+        Il datagramma va alla porta effimera da cui WSJT-X ci ha inviato
+        le decodifiche (MessageClient usa una porta effimera), non alla
+        nostra porta di ascolto. WSJT-X imposta il bersaglio della QSO;
+        la trasmissione resta comandata dai suoi controlli (Enable Tx)."""
         if spot is None or not getattr(spot, "can_reply", False):
             return False
         data = build_reply_datagram(spot, mode_override)
+        host = self._peer_host or "127.0.0.1"
+        port = self._peer_port or self.port
         written = self._reply_socket.writeDatagram(
-            data, QHostAddress("127.0.0.1"), self.port)
+            data, QHostAddress(host), port)
         return written == len(data)
 
     # ---------- ricezione ----------
@@ -195,9 +204,12 @@ class WSJTXListener(QObject):
             size = self.socket.pendingDatagramSize()
             if size <= 0:
                 break
-            data, _host, _port = self.socket.readDatagram(size)
+            data, host, port = self.socket.readDatagram(size)
             self.datagram_count += 1
             raw = bytes(data)
+            if len(raw) >= 4 and raw[:4] == struct.pack(">I", MAGIC):
+                self._peer_host = host.toString()
+                self._peer_port = int(port)
             self._relay(raw)
             # readDatagram ritorna un QByteArray PySide: convertiamolo in bytes
             try:

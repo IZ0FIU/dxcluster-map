@@ -598,9 +598,10 @@ class _FakeUdp:
 
 _fake_udp = _FakeUdp()
 _listener._reply_socket = _fake_udp
+_listener._peer_port = 54321
 assert _listener.send_reply(_rspot) is True, "invio Reply fallito"
-assert _fake_udp.sent and _fake_udp.sent[0][1] == _listener.port, \
-    "porta Reply errata"
+assert _fake_udp.sent and _fake_udp.sent[0][1] == 54321, \
+    "Reply non diretto alla porta effimera di WSJT-X"
 _cluster_spot = _RealSpot(spotter="S", dx_call="OLD1X", freq_khz=10130.0,
                           mode="CW", comment="",
                           timestamp=_dt.now(_tz.utc), source="cluster")
