@@ -383,11 +383,15 @@ class WSJTXListener(QObject):
 
     @staticmethod
     def _extract_call_and_grid(message: str, my_call: str = ""):
-        """Estrae il nominativo DX, l'eventuale locator e se ci stanno
-        chiamando. I messaggi tipici sono:
+        """Estrae il nominativo DX (la stazione da chiamare), il locator e
+        se ci sta chiamando. I messaggi tipici sono:
           'CQ IK1XYZ JN45' / 'CQ DX 3A/ABC JM45' / 'IK1XYZ W1ABC R-05'
-        Se il nostro nominativo compare nel messaggio (e non è un CQ) la
-        stazione ci sta chiamando: il DX è l'altro nominativo.
+
+        Come WSJT-X al doppio clic, il DX è chi trasmette il messaggio:
+        per i CQ il chiamante, per i messaggi diretti il mittente
+        (seconda parola: 'DESTINATARIO MITTENTE report'). Se il nostro
+        nominativo compare nel messaggio (e non è un CQ) la stazione ci
+        sta chiamando: il DX è l'altro nominativo.
         """
         tokens = message.strip().split()
         my = (my_call or "").strip().upper()
@@ -412,10 +416,13 @@ class WSJTXListener(QObject):
         if calling_me:
             # il DX è l'altro nominativo (quello che ci chiama)
             dx_call = next((c for c in candidates if c != my), None)
-        elif candidates:
-            dx_call = candidates[0]
+        elif is_cq or len(candidates) < 2:
+            dx_call = candidates[0] if candidates else None
         else:
-            dx_call = None
+            # Diretto a un'altra stazione: <destinatario> <mittente> report.
+            # La stazione da chiamare è il mittente (seconda parola),
+            # come nel doppio clic di WSJT-X.
+            dx_call = candidates[1]
 
         m = None
         for cand in GRID_RE.finditer(message):

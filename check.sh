@@ -92,6 +92,12 @@ call, _grid, mine = WSJTXListener._extract_call_and_grid("W1ABC IZ0FIU -10", "IZ
 assert call == "W1ABC" and mine, "chiamata a noi non riconosciuta"
 call, _grid, mine = WSJTXListener._extract_call_and_grid("CQ IK1XYZ JN45", "IZ0FIU")
 assert call == "IK1XYZ" and not mine, "CQ scambiato per chiamata"
+# Diretto a un'altra stazione: il DX da chiamare è il mittente (2ª parola),
+# come nel doppio clic di WSJT-X ('IK1XYZ OD5ZZ -05' -> OD5ZZ, non IK1XYZ)
+call, _grid, mine = WSJTXListener._extract_call_and_grid("IK1XYZ OD5ZZ -05", "IZ0FIU")
+assert call == "OD5ZZ" and not mine, "DX errato su messaggio diretto ad altri"
+call, _grid, mine = WSJTXListener._extract_call_and_grid("CQ DX OD5ZZ JO32", "IZ0FIU")
+assert call == "OD5ZZ", "CQ DX non riconosciuto"
 
 # Dialogo passaggi satelliti (con posizione di prova)
 w.user_lat, w.user_lng = 41.9, 12.5
