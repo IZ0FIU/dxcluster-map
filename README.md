@@ -73,7 +73,8 @@ python3 -m venv .venv
 ## Funzioni principali
 
 - **Sorgenti dati** — Spothole (cluster web), WSJT-X via UDP locale (porta
-  2237) e PSK Reporter (polling ogni 10 minuti con backoff); al cambio di
+  2237), PSK Reporter (polling ogni 10 minuti con backoff) e attivazioni
+  **SOTA/POTA** via Spothole v3 (doppio clic per sintonizzare); al cambio di
   sorgente una **riga rossa** separa nella lista gli spot del blocco
   precedente da quelli nuovi, e le decodifiche WSJT-X non sono nascoste dai
   filtri banda/continente del cluster
@@ -84,7 +85,9 @@ python3 -m venv .venv
   reale, etichetta e traiettoria orbitale (clic sul marker); cache TLE su disco
   per 24 ore
 - **Passaggi satelliti** (`F10`) — previsione AOS/LOS, elevazione massima,
-  azimut e **polar plot** del passaggio, calcolata con SGP4
+  azimut e **polar plot** del passaggio, calcolata con SGP4; con
+  **Satelliti → Avvisi di passaggio (AOS)** l'app avvisa 10 minuti prima
+  dell'AOS dei satelliti selezionati (anche via push, se attive)
 - **Worked-before da log ADIF** — legge `wsjtx_log.adi`, marca **B4** gli spot
   già a log e segnala **NUOVO** (nuova entità DXCC) e **BANDA** (nuova banda);
   ricarica automatica quando WSJT-X aggiorna il log
@@ -171,6 +174,14 @@ può sintonizzare la radio:
 
 - **doppio clic** su uno spot della lista, oppure pulsante **📻 Sintonizza
   radio** nel pannello Dettaglio;
+- **QSY rapidi** dal menu **Radio → QSY rapidi**: frequenze FT8/FT4/CW
+  preimpostate per banda, con un clic;
+- in modalità WSJT-X il doppio clic su una decodifica invia anche il
+  **Reply** a WSJT-X (come doppio clic nella sua finestra Band Activity:
+  imposta il bersaglio della QSO), se l'opzione è attiva in
+  *Impostazioni → Radio*; disponibile anche il pulsante
+  **📨 Rispondi via WSJT-X** nel Dettaglio. In WSJT-X va attivata
+  *Settings → Reporting → Accept UDP requests*;
 - in *Impostazioni → Radio* si impostano server e porta (`127.0.0.1:4532` di
   default), si abilita la funzione e si può scegliere se inviare **solo la
   frequenza** o anche il modo;
