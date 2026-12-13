@@ -9,6 +9,12 @@ STAMP="$VENV/.deps-installed"
 
 export QT_LOGGING_RULES="${QT_LOGGING_RULES:-qt.qpa.wayland.textinput=false}"
 
+# Piper (voce neurale) non ha wheel per Python 3.15: se esiste l'ambiente
+# Python 3.12 del progetto, usa quello (include la voce Serena).
+if [ -x ".venv312/bin/python" ]; then
+    exec ".venv312/bin/python" main.py "$@"
+fi
+
 # 1) Crea il venv se manca
 if [ ! -d "$VENV" ]; then
     echo "→ Creo il virtualenv in $VENV ..."

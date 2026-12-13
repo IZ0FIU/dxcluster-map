@@ -62,6 +62,14 @@ python3 -m venv .venv
 ./run.sh
 ```
 
+> **Voce Piper dai sorgenti:** `piper-tts`/`onnxruntime` non hanno ancora
+> pacchetti per Python 3.15, quindi la voce Serena risulta “non disponibile”
+> se l'app gira con Python 3.15. Per usarla anche da sorgente crea un
+> ambiente Python 3.12 (`uv venv --python 3.12 .venv312` e
+> `uv pip install -r requirements.txt -r requirements-voice.txt`):
+> `./run.sh` lo usa automaticamente. Nei pacchetti AppImage e Windows la
+> voce è già inclusa.
+
 ## Funzioni principali
 
 - **Sorgenti dati** — Spothole (cluster web), WSJT-X via UDP locale (porta

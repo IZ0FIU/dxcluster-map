@@ -1,5 +1,6 @@
 # Ambiente virtuale e cache Python
 .venv/
+.venv312/
 __pycache__/
 *.pyc
 *.pyo
