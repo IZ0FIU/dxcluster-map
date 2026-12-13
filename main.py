@@ -231,9 +231,32 @@ class MainWindow(QMainWindow):
         self.solar_dashboard = SolarDashboard()
         layout.addWidget(self.solar_dashboard)
 
+        actions = QHBoxLayout()
+        actions.setContentsMargins(0, 0, 0, 0)
+        actions.addStretch(1)
+        self.btn_clear_spots = QPushButton("🧹 Pulisci elenco")
+        self.btn_clear_spots.setToolTip(
+            "Svuota l'elenco degli spot ricevuti e la mappa.\n"
+            "In modalità WSJT-X l'elenco riparte dalle nuove decodifiche;\n"
+            "nel Cluster dal prossimo aggiornamento (60 s).")
+        self.btn_clear_spots.clicked.connect(self._clear_spot_list)
+        actions.addWidget(self.btn_clear_spots)
+        layout.addLayout(actions)
+
         self.spot_list = SpotList()
         layout.addWidget(self.spot_list, 1)
         return page
+
+    def _clear_spot_list(self):
+        """Pulisce elenco e mappa: si riparte da zero con le nuove ricezioni."""
+        self.all_spots = []
+        self._source_switches = []
+        self._notified_ids.clear()
+        self.current_spot_detail = None
+        self._apply_filter()
+        self.statusBar().showMessage(
+            "Elenco ripulito: in attesa di nuove ricezioni", 4000)
+        log.info("Elenco spot ripulito manualmente")
 
     def _labeled_field(self, text, widget):
         """Campo con etichetta sopra il controllo: la barra si spiega da sola."""

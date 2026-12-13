@@ -354,6 +354,20 @@ for _n, _v in _prev_bands.items():
 w.current_continent = _prev_continent or None
 w._apply_filter()
 
+# Pulsante di pulizia elenco: riparte da zero
+assert w.btn_clear_spots is not None, "pulsante pulizia elenco mancante"
+from models import Spot as _SpotCls
+w.all_spots = [_SpotCls(spotter="S", dx_call="CLEARME", freq_khz=14074.0,
+                        mode="FT8", comment="", timestamp=_now,
+                        source="wsjtx")]
+w._apply_filter()
+assert w.spot_list.rowCount() >= 1, "spot di prova per pulizia mancante"
+w.btn_clear_spots.click()
+app.processEvents()
+assert w.all_spots == [], "elenco non svuotato dal pulsante"
+assert w.spot_list.rowCount() == 0, "tabella non svuotata dal pulsante"
+assert w._source_switches == [], "separatori non rimossi alla pulizia"
+
 # Colonne della lista: trascinabili e ultima a riempimento
 from PySide6.QtWidgets import QHeaderView as _HQ
 _hdr = w.spot_list.horizontalHeader()
