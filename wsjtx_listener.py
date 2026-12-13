@@ -95,6 +95,38 @@ class _QtDataStreamReader:
             return raw.decode("utf-8", errors="replace")
 
 
+def _pack_qstring(text: str) -> bytes:
+    """QString in formato Qt6 (quint32 lunghezza in byte + UTF-8)."""
+    data = (text or "").encode("utf-8")
+    return struct.pack(">I", len(data)) + data
+
+
+def build_reply_datagram(spot, mode_override=None) -> bytes:
+    """Datagramma WSJT-X di tipo Reply (4) per una decodifica ricevuta.
+
+    Schema (NetworkMessage.hpp): magic, schema=3, tipo=4, Id,
+    Time (ms da mezzanotte), snr, dt (f64), df, Mode, Message,
+    Low confidence (bool), Modifiers (quint8, 0 = nessun modificatore).
+    WSJT-X cerca la riga corrispondente nel Band Activity ricostruendola
+    dai campi: il Mode deve essere quello grezzo della decodifica
+    (``~`` per FT8/FT4), perché la riga visualizzata usa quella forma
+    (e l'orario con secondi). Richiede anche che in WSJT-X sia attiva
+    l'opzione "Accept UDP requests" (Settings → Reporting)."""
+    out = bytearray()
+    out += struct.pack(">III", MAGIC, 3, 4)
+    out += _pack_qstring(spot.wsjtx_id)
+    out += struct.pack(">I", int(spot.wsjtx_time_ms) & 0xFFFFFFFF)
+    out += struct.pack(">i", int(spot.wsjtx_snr))
+    out += struct.pack(">d", float(spot.wsjtx_dt))
+    out += struct.pack(">I", int(spot.wsjtx_df) & 0xFFFFFFFF)
+    out += _pack_qstring(
+        mode_override or getattr(spot, "wsjtx_mode_raw", "") or spot.mode or "")
+    out += _pack_qstring(spot.wsjtx_message or "")
+    out += struct.pack(">B", 1 if spot.wsjtx_low_confidence else 0)
+    out += struct.pack(">B", 0)  # modifiers
+    return bytes(out)
+
+
 class WSJTXListener(QObject):
     """Riceve i datagrammi di WSJT-X ed emette Spot pronti per la mappa."""
 
@@ -108,6 +140,7 @@ class WSJTXListener(QObject):
                  my_call: str = ""):
         super().__init__()
         self.dial_hz = None
+        self.dx_call = ""
         self.de_call = ""
         self.de_grid = ""
         self.my_call = (my_call or "").strip().upper()
@@ -120,6 +153,8 @@ class WSJTXListener(QObject):
         # destinatari [(host, porta), ...] (es. WavelogGate spostato su 2238)
         self.relay_targets = list(relay_targets or [])
         self._relay_socket = QUdpSocket(self) if self.relay_targets else None
+        # Socket di sola uscita per i Reply verso WSJT-X
+        self._reply_socket = QUdpSocket(self)
 
         self.socket = QUdpSocket(self)
         self.socket.readyRead.connect(self._read_ready)
@@ -141,6 +176,18 @@ class WSJTXListener(QObject):
 
     def stop(self):
         self.socket.close()
+
+    def send_reply(self, spot, mode_override=None) -> bool:
+        """Invia a WSJT-X il Reply per questa decodifica (come doppio clic).
+
+        WSJT-X imposta il bersaglio della QSO; la trasmissione resta
+        comandata dai suoi controlli (Enable Tx)."""
+        if spot is None or not getattr(spot, "can_reply", False):
+            return False
+        data = build_reply_datagram(spot, mode_override)
+        written = self._reply_socket.writeDatagram(
+            data, QHostAddress("127.0.0.1"), self.port)
+        return written == len(data)
 
     # ---------- ricezione ----------
     def _read_ready(self):
@@ -202,7 +249,8 @@ class WSJTXListener(QObject):
                 if not (100_000 <= dial <= 30_000_000_000):
                     continue
                 self.tx_mode = r.string()
-                r.string()               # dx_call (selezionato nella finestra)
+                dx_call = r.string()     # dx_call (selezionato nella finestra)
+                self.dx_call = dx_call
                 r.string()               # report
                 r.string()               # tx_mode (ripetuto)
                 r.bool_(); r.bool_(); r.bool_()   # tx_enabled, transmitting, decoding
@@ -219,6 +267,7 @@ class WSJTXListener(QObject):
             raise EOFError("Status non riconosciuto")
         self.status_received.emit({
             "dial_hz": self.dial_hz,
+            "dx_call": getattr(self, "dx_call", ""),
             "de_call": self.de_call,
             "de_grid": self.de_grid,
             "datagrams": self.datagram_count,
@@ -233,25 +282,38 @@ class WSJTXListener(QObject):
         snr = None
         mode = ""
         message = ""
+        raw = {}
         for variant in (1, 2):   # 1 = un flag byte (3.0.2), 2 = due bool (2.x)
             r.pos = backup_pos
             snr = None
             mode = ""
             message = ""
+            raw = {}
             try:
-                r.string()           # id ("WSJT-X") presente in ogni messaggio
+                raw["id"] = r.string()   # id ("WSJT-X") in ogni messaggio
                 for _ in range(variant):
                     r.bool_()
-                r.u32()              # time (ms da mezzanotte)
-                snr = r.i32()        # snr (dB)
-                r.f64()              # delta_time
-                delta_freq = r.u32() # delta_frequency (Hz)
+                raw["time_ms"] = r.u32()  # time (ms da mezzanotte)
+                snr = r.i32()             # snr (dB)
+                raw["dt"] = r.f64()       # delta_time
+                delta_freq = r.u32()      # delta_frequency (Hz)
+                raw["df"] = delta_freq
                 if not 0 <= delta_freq <= 10_000:
                     continue
                 mode = r.string()    # es. FT8/FT4 — o '~'
                 message = r.string() # testo della decodifica
+                # Campi finali opzionali: low-confidence e off-air
+                raw["low_confidence"] = False
+                try:
+                    if r.remaining() >= 1:
+                        raw["low_confidence"] = r.bool_()
+                except (EOFError, struct.error):
+                    pass
                 if mode == "~":
+                    raw["mode_raw"] = mode
                     mode = self.tx_mode or "FT8"
+                else:
+                    raw["mode_raw"] = mode
                 break
             except (EOFError, struct.error):
                 continue
@@ -296,6 +358,14 @@ class WSJTXListener(QObject):
             country=country,
             source="wsjtx",
             calling_me=calling_me,
+            wsjtx_id=raw.get("id", ""),
+            wsjtx_time_ms=int(raw.get("time_ms", 0)),
+            wsjtx_snr=int(snr),
+            wsjtx_dt=float(raw.get("dt", 0.0)),
+            wsjtx_df=int(raw.get("df", delta_freq)),
+            wsjtx_message=message,
+            wsjtx_mode_raw=raw.get("mode_raw", ""),
+            wsjtx_low_confidence=bool(raw.get("low_confidence", False)),
         )
         self.decode_received.emit(spot)
 

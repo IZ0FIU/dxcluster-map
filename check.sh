@@ -532,6 +532,93 @@ finally:
         _qs.setValue("satellites/aos_alerts", _prev_aos)
 assert w.aos_action is not None, "azione AOS mancante nel menu Satelliti"
 
+# Reply WSJT-X: parsing decodifica con campi grezzi e datagramma Reply
+import struct as _struct
+from wsjtx_listener import (WSJTXListener as _WL,
+                            _QtDataStreamReader as _Reader,
+                            build_reply_datagram as _build_reply)
+
+
+def _qs(text):
+    raw = text.encode("utf-8")
+    return _struct.pack(">I", len(raw)) + raw
+
+
+_decode = bytearray()
+_decode += _struct.pack(">III", 0xADBCCBDA, 3, 2)
+_decode += _qs("WSJT-X")
+_decode += _struct.pack(">B", 1)                      # new
+_decode += _struct.pack(">I", 3723000)                # time ms
+_decode += _struct.pack(">i", -12)                    # snr
+_decode += _struct.pack(">d", 0.3)                    # dt
+_decode += _struct.pack(">I", 625)                    # df
+_decode += _qs("~")                                   # mode FT8 via tx_mode
+_decode += _qs("CQ PD7BB JO32")
+_decode += _struct.pack(">B", 1)                      # low confidence
+_decode += _struct.pack(">B", 0)                      # off air
+
+_listener = _WL(port=0, my_call="IZ0FIU")
+_listener.dial_hz = 14_074_000
+_listener.tx_mode = "FT8"
+_listener.de_call = "IZ0FIU"
+_got = []
+_listener.decode_received.connect(_got.append)
+_listener._parse(bytes(_decode))
+assert len(_got) == 1, "decodifica di prova non analizzata"
+_rspot = _got[0]
+assert _rspot.can_reply, "campi grezzi Reply incompleti"
+assert _rspot.wsjtx_message == "CQ PD7BB JO32", "messaggio grezzo errato"
+assert _rspot.wsjtx_df == 625 and _rspot.wsjtx_snr == -12, "df/snr errati"
+assert _rspot.wsjtx_low_confidence is True, "low-confidence non catturato"
+assert _rspot.mode == "FT8", "modo risolto errato"
+
+_reply_bytes = _build_reply(_rspot)
+_rr = _Reader(_reply_bytes)
+assert _rr.u32() == 0xADBCCBDA and _rr.u32() == 3 and _rr.u32() == 4, \
+    "intestazione Reply errata"
+assert _rr.string() == "WSJT-X", "id Reply errato"
+assert _rr.u32() == 3723000, "time Reply errato"
+assert _rr.i32() == -12, "snr Reply errato"
+assert abs(_rr.f64() - 0.3) < 1e-9, "dt Reply errato"
+assert _rr.u32() == 625, "df Reply errato"
+assert _rr.string() == "~", "modo Reply errato (deve essere quello grezzo)"
+assert _rr.string() == "CQ PD7BB JO32", "messaggio Reply errato"
+assert _rr.bool_() is True, "low-confidence Reply errato"
+assert _rr.remaining() == 1 and _rr._take(1)[0] == 0, "modifiers Reply errati"
+
+
+class _FakeUdp:
+    def __init__(self):
+        self.sent = []
+
+    def writeDatagram(self, data, addr, port):
+        self.sent.append((bytes(data), port))
+        return len(data)
+
+
+_fake_udp = _FakeUdp()
+_listener._reply_socket = _fake_udp
+assert _listener.send_reply(_rspot) is True, "invio Reply fallito"
+assert _fake_udp.sent and _fake_udp.sent[0][1] == _listener.port, \
+    "porta Reply errata"
+_cluster_spot = _RealSpot(spotter="S", dx_call="OLD1X", freq_khz=10130.0,
+                          mode="CW", comment="",
+                          timestamp=_dt.now(_tz.utc), source="cluster")
+assert _listener.send_reply(_cluster_spot) is False, \
+    "Reply accettato per spot non WSJT-X"
+_listener.stop()
+
+assert w.btn_reply is not None, "pulsante Reply mancante"
+assert w.rig_reply_cb is not None, "opzione Reply nelle impostazioni mancante"
+_prev_listener = w.wsjtx_listener
+w.wsjtx_listener = _listener
+try:
+    assert w._reply_wsjtx(_cluster_spot) is False, \
+        "Reply da dettaglio accettato per spot cluster"
+    assert w._reply_wsjtx(_rspot) is True, "Reply da dettaglio fallito"
+finally:
+    w.wsjtx_listener = _prev_listener
+
 print(f"   versione {__version__} — interfaccia OK")
 EOF
 

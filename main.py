@@ -675,6 +675,14 @@ class MainWindow(QMainWindow):
             "viene gestito dal programma digitale. I modi digitali usano USB-D.")
         form.addRow(self.rig_mode_cb)
 
+        self.rig_reply_cb = QCheckBox(
+            "Al doppio clic su una decodifica WSJT-X, invia anche il Reply")
+        self.rig_reply_cb.setToolTip(
+            "In modalità WSJT-X il doppio clic sintonizza la radio e invia "
+            "a WSJT-X il Reply per quella stazione (come doppio clic nella "
+            "sua finestra Band Activity).")
+        form.addRow(self.rig_reply_cb)
+
         self.rig_status_label = QLabel("")
         self.rig_status_label.setStyleSheet("color: #8d9099; font-size: 11px;")
         self.rig_status_label.setWordWrap(True)
@@ -1054,6 +1062,14 @@ class MainWindow(QMainWindow):
         self.btn_tune.clicked.connect(self._tune_current_spot)
         layout.addWidget(self.btn_tune)
 
+        self.btn_reply = QPushButton("📨 Rispondi via WSJT-X")
+        self.btn_reply.setToolTip(
+            "Solo per decodifiche WSJT-X: invia a WSJT-X il Reply per questa "
+            "stazione (come doppio clic nella sua finestra).\n"
+            "La trasmissione resta comandata da Enable Tx di WSJT-X.")
+        self.btn_reply.clicked.connect(self._reply_current_spot)
+        layout.addWidget(self.btn_reply)
+
         layout.addStretch(1)
         return page
 
@@ -1258,6 +1274,8 @@ class MainWindow(QMainWindow):
     # ---------- Logica Master-Detail ----------
     def _show_spot_details(self, spot):
         self.current_spot_detail = spot
+        if hasattr(self, "btn_reply"):
+            self.btn_reply.setEnabled(getattr(spot, "can_reply", False))
         self.lbl_dx_call.setText(spot.dx_call)
         self.lbl_country.setText(spot.country or "Sconosciuta")
         self.lbl_freq.setText(f"{spot.freq_khz:.1f} kHz ({spot.band})")
@@ -1404,6 +1422,8 @@ class MainWindow(QMainWindow):
             settings.value("rig/port", 4532, type=int))
         self.rig_mode_cb.setChecked(
             settings.value("rig/set_mode", False, type=bool))
+        self.rig_reply_cb.setChecked(
+            settings.value("rig/reply_wsjtx", True, type=bool))
         self.updates_cb.setChecked(
             settings.value("updates/check", True, type=bool))
         self.telegram_cb.setChecked(
@@ -2136,8 +2156,40 @@ class MainWindow(QMainWindow):
             self.rig_cb.blockSignals(False)
 
     def _on_spot_activated(self, spot):
-        """Doppio clic sullo spot: sintonizza la radio."""
+        """Doppio clic sullo spot: sintonizza la radio (+ Reply WSJT-X)."""
         self._tune_radio(spot)
+        if QSettings().value("rig/reply_wsjtx", True, type=bool):
+            self._reply_wsjtx(spot, quiet=True)
+
+    def _reply_current_spot(self):
+        if self.current_spot_detail is None:
+            self.statusBar().showMessage("Seleziona prima uno spot", 3000)
+            return
+        self._reply_wsjtx(self.current_spot_detail)
+
+    def _reply_wsjtx(self, spot, quiet=False):
+        """Invia a WSJT-X il Reply per una sua decodifica (doppio clic lì)."""
+        if spot is None or not getattr(spot, "can_reply", False):
+            if not quiet:
+                self.statusBar().showMessage(
+                    "Reply disponibile solo per decodifiche WSJT-X recenti",
+                    5000)
+            return False
+        listener = getattr(self, "wsjtx_listener", None)
+        if listener is None:
+            if not quiet:
+                self.statusBar().showMessage(
+                    "WSJT-X non in ascolto: passa alla sorgente WSJT-X", 5000)
+            return False
+        ok = listener.send_reply(spot)
+        if ok:
+            self.statusBar().showMessage(
+                f"📨 Reply WSJT-X → {spot.dx_call} "
+                f"({spot.freq_khz:.1f} kHz, {spot.mode})", 6000)
+            log.info("Reply WSJT-X inviato a %s", spot.dx_call)
+        elif not quiet:
+            self.statusBar().showMessage("Invio Reply a WSJT-X fallito", 5000)
+        return ok
 
     def _tune_current_spot(self):
         if self.current_spot_detail is None:
@@ -2447,6 +2499,7 @@ class MainWindow(QMainWindow):
                              or "127.0.0.1")
         QSettings().setValue("rig/port", self.rig_port_spin.value())
         QSettings().setValue("rig/set_mode", self.rig_mode_cb.isChecked())
+        QSettings().setValue("rig/reply_wsjtx", self.rig_reply_cb.isChecked())
         if hasattr(self, "rig_action"):
             self.rig_action.blockSignals(True)
             self.rig_action.setChecked(self.rig_cb.isChecked())
@@ -2512,6 +2565,8 @@ class MainWindow(QMainWindow):
         self.rig_host_edit.setText(s.value("rig/host", "127.0.0.1", type=str))
         self.rig_port_spin.setValue(s.value("rig/port", 4532, type=int))
         self.rig_mode_cb.setChecked(s.value("rig/set_mode", False, type=bool))
+        self.rig_reply_cb.setChecked(
+            s.value("rig/reply_wsjtx", True, type=bool))
         self.rig_status_label.setText("")
         self.updates_cb.setChecked(s.value("updates/check", True, type=bool))
         self.telegram_cb.setChecked(
@@ -2620,6 +2675,8 @@ class MainWindow(QMainWindow):
             parts.append(f"dial {dial / 1000:.1f} kHz")
         if info.get("de_call"):
             parts.append(f"DE {info['de_call']}")
+        if info.get("dx_call"):
+            parts.append(f"DX {info['dx_call']}")
         if info.get("de_grid"):
             parts.append(f"griglia {info['de_grid']}")
         parts.append(f"{info.get('decodes', 0)} decodifiche")

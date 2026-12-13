@@ -74,6 +74,21 @@ class Spot:
     spotter_flag: Optional[str] = None
     # True se la decodifica WSJT-X è indirizzata al nostro nominativo
     calling_me: bool = False
+    # Campi grezzi della decodifica WSJT-X (solo fonte wsjtx): servono a
+    # ricostruire il datagramma Reply identico alla decodifica originale.
+    wsjtx_id: str = ""
+    wsjtx_time_ms: int = 0
+    wsjtx_snr: int = 0
+    wsjtx_dt: float = 0.0
+    wsjtx_df: int = 0
+    wsjtx_message: str = ""
+    wsjtx_mode_raw: str = ""
+    wsjtx_low_confidence: bool = False
+
+    @property
+    def can_reply(self) -> bool:
+        """True se lo spot è una decodifica WSJT-X con dati grezzi completi."""
+        return bool(self.wsjtx_message and self.wsjtx_id)
 
     @property
     def id(self) -> str:
