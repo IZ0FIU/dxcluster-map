@@ -381,6 +381,83 @@ assert _hdr.sectionResizeMode(7) == _HQ.ResizeMode.Stretch, \
     "ultima colonna non a riempimento"
 assert not _hdr.stretchLastSection(), "stretch ultima sezione ancora attivo"
 
+# Push Telegram/ntfy con HTTP finto (nessuna richiesta reale)
+import push_notify as _pn
+
+
+class _FakeResp:
+    def __init__(self, payload=None, status=200):
+        self._payload = payload or {"ok": True}
+        self.status_code = status
+
+    def json(self):
+        return self._payload
+
+
+_push_calls = []
+
+
+def _fake_post(url, json=None, timeout=None):
+    _push_calls.append((url, json))
+    return _FakeResp()
+
+
+def _fake_get(url, timeout=None):
+    _push_calls.append((url, None))
+    return _FakeResp({"result": [{"message": {"chat": {"id": 424242}}}] })
+
+
+_orig_post, _orig_get = _pn.requests.post, _pn.requests.get
+_pn.requests.post, _pn.requests.get = _fake_post, _fake_get
+_prev_push_chat = _qs.value("push/telegram_chat_id")
+try:
+    _notifier = _pn.PushNotifier(cooldown_s=0)
+    _pspot = _RealSpot(spotter="S", dx_call="PUSH1X", freq_khz=14074.0,
+                       mode="FT8", comment="CQ <b>ciao</b>",
+                       timestamp=_dt.now(_tz.utc), country="Italia",
+                       source="wsjtx")
+    _title, _body = _pn.alert_text(_pspot, 2)
+    assert "+2 altri spot" in _body, "testo push alert errato"
+    _err = _notifier._send_telegram("TOKEN", "123", _title, _body)
+    assert _err == "", f"invio Telegram errato: {_err}"
+    assert "botTOKEN/sendMessage" in _push_calls[-1][0], "URL Telegram errato"
+    assert "&lt;b&gt;" in _push_calls[-1][1]["text"], "escaping HTML Telegram mancante"
+    _cid, _cerr = _notifier._resolve_chat_id("TOKEN")
+    assert _cid == "424242" and _cerr == "", "rilevazione chat_id errata"
+    _err = _notifier._send_ntfy("https://ntfy.sh", "mio-topic",
+                                _title, _body, 4)
+    assert _err == "", f"invio ntfy errato: {_err}"
+    assert _push_calls[-1][0] == "https://ntfy.sh/", "URL ntfy errato"
+    assert _push_calls[-1][1]["topic"] == "mio-topic", "topic ntfy errato"
+    assert _push_calls[-1][1]["priority"] == 4, "priorità ntfy errata"
+    _ok, _msg = _notifier.test("telegram", {"telegram_token": "TOKEN",
+                                            "telegram_chat_id": "123"})
+    assert _ok, f"prova Telegram errata: {_msg}"
+    _ok, _msg = _notifier.test("ntfy", {"ntfy_server": "https://ntfy.sh",
+                                        "ntfy_topic": "mio-topic"})
+    assert _ok, f"prova ntfy errata: {_msg}"
+    _off = {"telegram_enabled": False, "ntfy_enabled": False,
+            "telegram_token": "", "telegram_chat_id": "",
+            "ntfy_topic": "", "ntfy_server": "https://ntfy.sh"}
+    assert _notifier.notify(_title, _body, cfg=_off) == {}, \
+        "push inviate con canali disabilitati"
+    _on = dict(_off, telegram_enabled=True, telegram_token="TOKEN",
+               telegram_chat_id="123")
+    _slow = _pn.PushNotifier(cooldown_s=60)
+    assert _slow.notify(_title, _body, cfg=_on).get("telegram") == "", \
+        "prima push Telegram non inviata"
+    assert "saltato" in _slow.notify(_title, _body, cfg=_on).get("all", ""), \
+        "throttle push non applicato"
+finally:
+    _pn.requests.post, _pn.requests.get = _orig_post, _orig_get
+    if _prev_push_chat is None:
+        _qs.remove("push/telegram_chat_id")
+    else:
+        _qs.setValue("push/telegram_chat_id", _prev_push_chat)
+assert w.telegram_cb is not None and w.ntfy_cb is not None, \
+    "opzioni push telefono mancanti"
+assert w.push_test_btn is not None, "pulsante prova push mancante"
+
 print(f"   versione {__version__} — interfaccia OK")
 EOF
 

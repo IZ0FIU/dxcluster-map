@@ -133,8 +133,8 @@ nelle statistiche del log.
 
 ## Avvisi sonori e vocali
 
-In *Impostazioni → Audio* puoi attivare suono e voce, regolare il volume e
-usare **Prova**. I toggle rapidi sono anche nel menu **Filtri**.
+In *Impostazioni → Avvisi* puoi attivare suono e voce, regolare il volume e
+usare **Prova**.
 
 - Suoni distinti per alert generico, **nuovo DXCC** e **"ti sta chiamando"**
 - **Tipo di voce** in *Impostazioni → Avvisi*: **Piper — Serena**, voce
@@ -146,6 +146,23 @@ usare **Prova**. I toggle rapidi sono anche nel menu **Filtri**.
   nominativo (es. `W1ABC IZ0FIU -10`) e mostra anche una notifica di sistema
 - Il campo **Nominativo** in *Impostazioni* è usato per questo controllo; se
   vuoto viene usato il nominativo di PSK Reporter
+
+### Push sul telefono (Telegram / ntfy)
+
+In *Impostazioni → Avvisi → Avvisi sul telefono* puoi far arrivare gli alert
+anche sul telefono, ovunque ti trovi (il PC deve restare acceso con l'app
+aperta):
+
+- **Telegram**: crea un bot con `@BotFather` (`/newbot`), incolla qui il
+  token, abilita la casella e premi **Prova push** (prima apri la chat col
+  bot e premi **Avvia**: il Chat ID viene rilevato automaticamente). Gli
+  alert arrivano come normali messaggi Telegram.
+- **ntfy**: installa l'app ntfy sul telefono e abbonati a un topic lungo e
+  casuale (es. `dxcm-9f3ka82xz`); è la chiave di accesso, chi non lo conosce
+  non può leggere né inviare. Il server si può cambiare (anche self-hosted).
+
+Le notifiche sono diradate (al massimo una ogni 10 secondi) per non
+intassare il telefono durante le raffiche di decodifiche FT8.
 
 ## Sintonizzazione radio (Hamlib)
 

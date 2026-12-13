@@ -34,12 +34,18 @@ from satellite_provider import SatelliteProvider, SatelliteTLE
 from spot_list import SpotList
 from wsjtx_listener import WSJTXListener
 from psk_provider import PSKReporterProvider
+from push_notify import PushNotifier, alert_text, calling_text
 from rig_control import RigClient, RigError, hamlib_mode
 from update_check import UpdateChecker
 
 
 class _RigResult(QObject):
     """Ponte thread→GUI per l'esito della sintonizzazione."""
+    done = Signal(object)
+
+
+class _PushResult(QObject):
+    """Ponte thread→GUI per l'esito della prova push."""
     done = Signal(object)
 
 
@@ -103,6 +109,11 @@ class MainWindow(QMainWindow):
         self.update_checker = UpdateChecker(__version__, self)
         self.update_checker.update_available.connect(
             self._on_update_available)
+
+        # Notifiche push sul telefono (Telegram/ntfy) per gli alert
+        self.push_notifier = PushNotifier()
+        self.push_bridge = _PushResult(self)
+        self.push_bridge.done.connect(self._on_push_test_result)
 
         # Sorgente dati: "cluster" (Spothole), "wsjtx" (UDP locale) o "pskr"
         self.data_source = "cluster"
@@ -495,6 +506,69 @@ class MainWindow(QMainWindow):
         form.addRow(self._settings_hint(
             "Gli alert per nominativo si impostano nella barra sopra la mappa "
             "o da Filtri → Modifica alert."))
+
+        form.addRow(QLabel("Avvisi sul telefono (push)"))
+        self.telegram_cb = QCheckBox("Telegram")
+        self.telegram_cb.setToolTip(
+            "Invia gli alert come messaggi di un bot Telegram.\n"
+            "Apri @BotFather, crea un bot con /newbot e incolla qui il token;\n"
+            "poi avvia la chat col bot (tasto Avvia). Il chat ID viene\n"
+            "rilevato automaticamente alla prima Prova.")
+        form.addRow(self.telegram_cb)
+
+        tg_row = QWidget()
+        tg_layout = QHBoxLayout(tg_row)
+        tg_layout.setContentsMargins(0, 0, 0, 0)
+        self.telegram_token_edit = QLineEdit()
+        self.telegram_token_edit.setPlaceholderText("token del bot")
+        self.telegram_token_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        tg_layout.addWidget(QLabel("Token:"))
+        tg_layout.addWidget(self.telegram_token_edit, 1)
+        tg_layout.addWidget(QLabel("Chat ID:"))
+        self.telegram_chat_edit = QLineEdit()
+        self.telegram_chat_edit.setPlaceholderText("(auto)")
+        self.telegram_chat_edit.setMaximumWidth(110)
+        tg_layout.addWidget(self.telegram_chat_edit)
+        form.addRow(tg_row)
+
+        self.ntfy_cb = QCheckBox("ntfy")
+        self.ntfy_cb.setToolTip(
+            "Invia gli alert come notifiche dell'app ntfy.\n"
+            "Installa ntfy sul telefono e abbonati a un topic lungo e\n"
+            "casuale (es. dxcm-9f3ka82xz): quel nome è la tua chiave.")
+        form.addRow(self.ntfy_cb)
+
+        ntfy_row = QWidget()
+        ntfy_layout = QHBoxLayout(ntfy_row)
+        ntfy_layout.setContentsMargins(0, 0, 0, 0)
+        ntfy_layout.addWidget(QLabel("Topic:"))
+        self.ntfy_topic_edit = QLineEdit()
+        self.ntfy_topic_edit.setPlaceholderText("es. dxcm-9f3ka82xz")
+        ntfy_layout.addWidget(self.ntfy_topic_edit, 1)
+        ntfy_layout.addWidget(QLabel("Server:"))
+        self.ntfy_server_edit = QLineEdit("https://ntfy.sh")
+        self.ntfy_server_edit.setMaximumWidth(150)
+        ntfy_layout.addWidget(self.ntfy_server_edit)
+        form.addRow(ntfy_row)
+
+        push_row = QWidget()
+        push_layout = QHBoxLayout(push_row)
+        push_layout.setContentsMargins(0, 0, 0, 0)
+        push_layout.addStretch(1)
+        self.push_test_btn = QPushButton("Prova push")
+        self.push_test_btn.clicked.connect(self._test_push)
+        push_layout.addWidget(self.push_test_btn)
+        form.addRow(push_row)
+
+        self.push_status_label = QLabel(
+            "Le push partono solo con un canale abilitato e salvato (OK).")
+        self.push_status_label.setStyleSheet(
+            "color: #8d9099; font-size: 11px;")
+        self.push_status_label.setWordWrap(True)
+        form.addRow(self.push_status_label)
+        form.addRow(self._settings_hint(
+            "Il PC deve restare acceso con l'app aperta: la notifica arriva "
+            "sul telefono in pochi secondi, ovunque ti trovi."))
 
         # --- Filtri ---
         form = self._settings_page("filtri", "Filtri")
@@ -1216,7 +1290,19 @@ class MainWindow(QMainWindow):
             settings.value("rig/set_mode", False, type=bool))
         self.updates_cb.setChecked(
             settings.value("updates/check", True, type=bool))
-            
+        self.telegram_cb.setChecked(
+            settings.value("push/telegram_enabled", False, type=bool))
+        self.telegram_token_edit.setText(
+            settings.value("push/telegram_token", "", type=str))
+        self.telegram_chat_edit.setText(
+            settings.value("push/telegram_chat_id", "", type=str))
+        self.ntfy_cb.setChecked(
+            settings.value("push/ntfy_enabled", False, type=bool))
+        self.ntfy_topic_edit.setText(
+            settings.value("push/ntfy_topic", "", type=str))
+        self.ntfy_server_edit.setText(
+            settings.value("push/ntfy_server", "https://ntfy.sh", type=str))
+
         saved_theme = settings.value("ui/dark_theme", False, type=bool)
         self.theme_cb.setChecked(saved_theme)
         self._apply_theme(saved_theme)
@@ -1785,6 +1871,62 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(message, 5000)
         self.alert_sounds.test(self.voice_cb.isChecked())
 
+    # ---------- Push sul telefono (Telegram/ntfy) ----------
+    def _test_push(self):
+        channels = []
+        if self.telegram_cb.isChecked():
+            channels.append("telegram")
+        if self.ntfy_cb.isChecked():
+            channels.append("ntfy")
+        if not channels:
+            self.push_status_label.setText(
+                "✗ Abilita almeno un canale (Telegram o ntfy) e riprova.")
+            self.push_status_label.setStyleSheet(
+                "color: #d9a441; font-size: 11px;")
+            return
+        cfg = {
+            "telegram_token": self.telegram_token_edit.text().strip(),
+            "telegram_chat_id": self.telegram_chat_edit.text().strip(),
+            "ntfy_topic": self.ntfy_topic_edit.text().strip(),
+            "ntfy_server": self.ntfy_server_edit.text().strip()
+                           or "https://ntfy.sh",
+        }
+        self.push_test_btn.setEnabled(False)
+        self.push_status_label.setText("Invio di prova in corso…")
+        self.push_status_label.setStyleSheet(
+            "color: #8d9099; font-size: 11px;")
+        threading.Thread(target=self._push_test_worker,
+                         args=(channels, cfg), daemon=True).start()
+
+    def _push_test_worker(self, channels, cfg):
+        messages = []
+        for channel in channels:
+            ok, msg = self.push_notifier.test(channel, cfg)
+            messages.append(msg)
+            if channel == "telegram" and ok and not cfg["telegram_chat_id"]:
+                # chat_id appena rilevato: riflettilo nel campo
+                from PySide6.QtCore import QSettings as _QSettings
+                found = _QSettings().value("push/telegram_chat_id", "",
+                                           type=str)
+                if found:
+                    self.push_bridge.done.emit(
+                        {"channel": "chatid", "ok": True, "message": found})
+        self.push_bridge.done.emit(
+            {"channel": "result", "ok": True, "message": " | ".join(messages)})
+
+    def _on_push_test_result(self, result):
+        if result.get("channel") == "chatid":
+            self.telegram_chat_edit.setText(result.get("message", ""))
+            return
+        self.push_test_btn.setEnabled(True)
+        msg = result.get("message", "")
+        ok = msg.startswith("✓") or ("✗" not in msg)
+        self.push_status_label.setText(msg if msg else "Invio non riuscito")
+        self.push_status_label.setStyleSheet(
+            "color: #2e9e8b; font-size: 11px;" if ok and "✗" not in msg
+            else "color: #d9534f; font-size: 11px;")
+        self.statusBar().showMessage(msg, 6000)
+
     def _notify_alert(self, spot, others: int = 0):
         """Suono e voce per uno spot che corrisponde agli avvisi."""
         if self._sound_enabled():
@@ -1797,6 +1939,8 @@ class MainWindow(QMainWindow):
             if others:
                 text += f", e altri {others} spot"
             self.alert_sounds.speak(text)
+        _title, _body = alert_text(spot, others)
+        self.push_notifier.notify_async(_title, _body, priority=4)
 
     def _notify_calling(self, spot):
         """Qualcuno ci sta chiamando (decodifica WSJT-X col nostro nominativo)."""
@@ -1808,6 +1952,8 @@ class MainWindow(QMainWindow):
             "📞 Ti sta chiamando",
             f"{spot.dx_call} — {spot.freq_khz:.1f} kHz ({spot.band}, {spot.mode})",
             QSystemTrayIcon.MessageIcon.Information, 6000)
+        _title, _body = calling_text(spot)
+        self.push_notifier.notify_async(_title, _body, priority=5)
 
     def _open_passes_dialog(self):
         if self.passes_dialog is None:
@@ -2170,6 +2316,18 @@ class MainWindow(QMainWindow):
             self.rig_action.setChecked(self.rig_cb.isChecked())
             self.rig_action.blockSignals(False)
         QSettings().setValue("updates/check", self.updates_cb.isChecked())
+        QSettings().setValue("push/telegram_enabled",
+                             self.telegram_cb.isChecked())
+        QSettings().setValue("push/telegram_token",
+                             self.telegram_token_edit.text().strip())
+        QSettings().setValue("push/telegram_chat_id",
+                             self.telegram_chat_edit.text().strip())
+        QSettings().setValue("push/ntfy_enabled", self.ntfy_cb.isChecked())
+        QSettings().setValue("push/ntfy_topic",
+                             self.ntfy_topic_edit.text().strip())
+        QSettings().setValue("push/ntfy_server",
+                             self.ntfy_server_edit.text().strip()
+                             or "https://ntfy.sh")
 
         new_adif = self.adif_path_edit.text().strip()
         if new_adif != self.adif_path:
@@ -2220,6 +2378,20 @@ class MainWindow(QMainWindow):
         self.rig_mode_cb.setChecked(s.value("rig/set_mode", False, type=bool))
         self.rig_status_label.setText("")
         self.updates_cb.setChecked(s.value("updates/check", True, type=bool))
+        self.telegram_cb.setChecked(
+            s.value("push/telegram_enabled", False, type=bool))
+        self.telegram_token_edit.setText(
+            s.value("push/telegram_token", "", type=str))
+        self.telegram_chat_edit.setText(
+            s.value("push/telegram_chat_id", "", type=str))
+        self.ntfy_cb.setChecked(
+            s.value("push/ntfy_enabled", False, type=bool))
+        self.ntfy_topic_edit.setText(
+            s.value("push/ntfy_topic", "", type=str))
+        self.ntfy_server_edit.setText(
+            s.value("push/ntfy_server", "https://ntfy.sh", type=str))
+        self.push_status_label.setText(
+            "Le push partono solo con un canale abilitato e salvato (OK).")
         idx = self.unit_combo.findData(s.value("ui/distance_unit", "km", type=str))
         if idx >= 0:
             self.unit_combo.setCurrentIndex(idx)
