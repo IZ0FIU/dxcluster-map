@@ -28,6 +28,7 @@ from geo import (maidenhead_to_latlon, haversine_km, initial_bearing,
 from map_view import MapView, valid_call
 from models import BANDS, Spot, parse_alert_entries, spot_matches_alert
 from providers.spothole import SpotholeProvider, XotaProvider
+from satellite_passes import find_passes
 from satellite_passes_dialog import SatellitePassesDialog
 from solar_dashboard import SolarDashboard
 from satellite_provider import SatelliteProvider, SatelliteTLE
@@ -160,6 +161,7 @@ class MainWindow(QMainWindow):
         self.all_tles = []
         self.sat_checkboxes = {}
         self.selected_sats = set()
+        self._aos_notified = set()
 
         # Stato locator
         self.user_lat = None
@@ -254,6 +256,12 @@ class MainWindow(QMainWindow):
         self.sat_timer.timeout.connect(self._update_satellites)
         self.sat_timer.start(self.SATELLITE_REFRESH_MS)
         QTimer.singleShot(2000, self._update_satellites)
+
+        # Avvisi di passaggio satellite (AOS) ogni minuto
+        self.aos_timer = QTimer(self)
+        self.aos_timer.timeout.connect(self._check_satellite_aos)
+        self.aos_timer.start(60_000)
+        QTimer.singleShot(20_000, self._check_satellite_aos)
 
         self.map.loadFinished.connect(self._on_map_loaded)
 
@@ -876,6 +884,15 @@ class MainWindow(QMainWindow):
         act_sat_passes.setShortcut(QKeySequence("F10"))
         act_sat_passes.triggered.connect(self._open_passes_dialog)
         m_sat.addAction(act_sat_passes)
+        m_sat.addSeparator()
+        self.aos_action = QAction("🔔 Avvisi di passaggio (AOS)", self)
+        self.aos_action.setCheckable(True)
+        self.aos_action.setChecked(True)
+        self.aos_action.setToolTip(
+            "Avvisa 10 minuti prima dell'AOS dei satelliti selezionati\n"
+            "(suono/voce, notifica di sistema e push se attive)")
+        self.aos_action.toggled.connect(self._on_aos_action_toggled)
+        m_sat.addAction(self.aos_action)
 
         # Impostazioni
         m_settings = mb.addMenu("&Impostazioni")
@@ -1180,6 +1197,64 @@ class MainWindow(QMainWindow):
                 # la chiamata JS andrebbe persa (la ripeterà _on_map_loaded)
                 self.map.update_satellites(self.all_tles, self.selected_sats)
 
+    # ---------- Avvisi di passaggio satellite (AOS) ----------
+    AOS_LEAD_MIN = 10
+
+    def _on_aos_action_toggled(self, checked):
+        QSettings().setValue("satellites/aos_alerts", checked)
+
+    def _next_passes_soon(self):
+        """Prossimo passaggio di ciascun satellite selezionato (entro ~1 h)."""
+        if self.user_lat is None or self.user_lng is None:
+            return []
+        selected = self._get_selected_sats()
+        if not selected:
+            return []
+        now = datetime.now(timezone.utc)
+        passes = []
+        for tle in self.all_tles:
+            if tle.name not in selected:
+                continue
+            try:
+                found = find_passes(tle, self.user_lat, self.user_lng,
+                                    start=now, hours=1.2, max_passes=1)
+            except Exception:  # noqa: BLE001
+                continue
+            passes.extend(found)
+        return passes
+
+    def _check_satellite_aos(self):
+        """Avvisa una sola volta, AOS_LEAD_MIN minuti prima di un passaggio."""
+        if not QSettings().value("satellites/aos_alerts", True, type=bool):
+            return
+        now = datetime.now(timezone.utc)
+        for sat_pass in self._next_passes_soon():
+            key = (sat_pass.satellite, sat_pass.aos.isoformat())
+            if key in self._aos_notified:
+                continue
+            mins = (sat_pass.aos - now).total_seconds() / 60.0
+            if not (0 <= mins <= self.AOS_LEAD_MIN):
+                continue
+            self._aos_notified.add(key)
+            if len(self._aos_notified) > 1000:
+                self._aos_notified.clear()
+                self._aos_notified.add(key)
+            mins_int = max(1, round(mins))
+            body = (f"AOS {sat_pass.aos:%H:%M} UTC · elev. max "
+                    f"{sat_pass.max_elevation:.0f}° · az. {sat_pass.aos_azimuth:.0f}°")
+            title = f"🛰 {sat_pass.satellite} tra {mins_int} min"
+            if self._sound_enabled():
+                self.alert_sounds.play("alert")
+            if self._voice_enabled():
+                self.alert_sounds.speak(
+                    f"Passaggio {sat_pass.satellite} tra {mins_int} minuti")
+            self.tray_icon.showMessage(
+                "🛰 Passaggio satellite",
+                f"{sat_pass.satellite} tra {mins_int} minuti — {body}",
+                QSystemTrayIcon.MessageIcon.Information, 8000)
+            self.push_notifier.notify_async(title, body, priority=4)
+            log.info("Avviso AOS: %s", title)
+
     # ---------- Logica Master-Detail ----------
     def _show_spot_details(self, spot):
         self.current_spot_detail = spot
@@ -1369,6 +1444,12 @@ class MainWindow(QMainWindow):
 
         saved_heat = settings.value("ui/heatmap", False, type=bool)
         self.heat_cb.setChecked(saved_heat)
+
+        if hasattr(self, "aos_action"):
+            self.aos_action.blockSignals(True)
+            self.aos_action.setChecked(
+                settings.value("satellites/aos_alerts", True, type=bool))
+            self.aos_action.blockSignals(False)
 
         # Geometria finestra e dock (14)
         geo = settings.value("ui/geometry")

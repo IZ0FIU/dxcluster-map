@@ -502,6 +502,36 @@ for _n, _v in _prev_bands2.items():
     w.band_checkboxes[_n].blockSignals(False)
 w._apply_filter()
 
+# Avviso AOS: una sola notifica entro i 10 minuti dal passaggio
+from satellite_passes import SatellitePass as _SatPass
+_prev_aos = _qs.value("satellites/aos_alerts")
+_qs.setValue("satellites/aos_alerts", True)
+_fake_pass = _SatPass(
+    satellite="ISS (ZARYA)", aos=_dt.now(_tz.utc) + _td(minutes=5),
+    los=_dt.now(_tz.utc) + _td(minutes=15),
+    max_time=_dt.now(_tz.utc) + _td(minutes=10), max_elevation=42.0,
+    aos_azimuth=270.0, los_azimuth=80.0, max_azimuth=10.0)
+w._next_passes_soon = lambda: [_fake_pass]
+_plays = []
+_prev_play = w.alert_sounds.play
+w.alert_sounds.play = lambda kind="alert": _plays.append(kind)
+_prev_push_async = w.push_notifier.notify_async
+w.push_notifier.notify_async = lambda *a, **k: _plays.append("push")
+try:
+    w._check_satellite_aos()
+    assert len(_plays) == 2, "avviso AOS (suono+push) non emesso"
+    w._check_satellite_aos()
+    assert len(_plays) == 2, "avviso AOS ripetuto"
+finally:
+    w.alert_sounds.play = _prev_play
+    w.push_notifier.notify_async = _prev_push_async
+    del w._next_passes_soon
+    if _prev_aos is None:
+        _qs.remove("satellites/aos_alerts")
+    else:
+        _qs.setValue("satellites/aos_alerts", _prev_aos)
+assert w.aos_action is not None, "azione AOS mancante nel menu Satelliti"
+
 print(f"   versione {__version__} — interfaccia OK")
 EOF
 
