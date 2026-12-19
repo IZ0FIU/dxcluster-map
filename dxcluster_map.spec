@@ -137,7 +137,8 @@ a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=PIPER_BINARIES,
-    datas=[('installer/icon.png', '.')] + PIPER_DATAS + VOICE_DATAS,
+    datas=[('installer/icon.png', '.'), ('udp_bridge.py', '.')]
+    + PIPER_DATAS + VOICE_DATAS,
     hiddenimports=[
         'PySide6.QtWebEngineWidgets',
         'PySide6.QtWebEngineCore',

@@ -757,6 +757,58 @@ assert _fake_udp2.sent and _fake_udp2.sent[0][1] == 2241, \
 _listener2.stop()
 _sender2.close()
 
+# Installazione guidata del ponte autonomo (Linux, HOME temporanea)
+import os
+import shutil
+import tempfile as _tempfile
+from pathlib import Path
+import bridge_install as _bi
+
+_tmp_home = _tempfile.mkdtemp(prefix="dxcm_home_")
+_prev_home_env = os.environ.get("HOME")
+_prev_xdg = os.environ.pop("XDG_DATA_HOME", None)
+os.environ["HOME"] = _tmp_home
+_systemctl_calls = []
+_orig_sub_run = _bi.subprocess.run
+
+
+class _FakeCompleted:
+    returncode = 0
+    stdout = ""
+    stderr = ""
+
+
+def _fake_run(cmd, **kw):
+    _systemctl_calls.append(cmd)
+    return _FakeCompleted()
+
+
+_bi.subprocess.run = _fake_run
+try:
+    _ok_i, _msg_i = _bi.install_linux()
+    assert _ok_i, f"installazione ponte (Linux) fallita: {_msg_i}"
+    _copied = Path(_tmp_home) / ".local/share/DXClusterMap/udp_bridge.py"
+    assert _copied.is_file(), "udp_bridge.py non copiato in posizione stabile"
+    _unit = Path(_tmp_home) / ".config/systemd/user/dxcm-bridge.service"
+    _auto = Path(_tmp_home) / ".config/autostart/dxcm-bridge.desktop"
+    if shutil.which("systemctl"):
+        assert _unit.is_file(), "unit systemd del ponte non creata"
+        assert str(_copied) in _unit.read_text(encoding="utf-8"), \
+            "ExecStart del ponte errato"
+        assert _systemctl_calls and _systemctl_calls[0][1:] == \
+            ["--user", "daemon-reload"], "daemon-reload non chiamato"
+    else:
+        assert _auto.is_file(), "autostart del ponte non creato"
+finally:
+    _bi.subprocess.run = _orig_sub_run
+    if _prev_home_env is None:
+        os.environ.pop("HOME", None)
+    else:
+        os.environ["HOME"] = _prev_home_env
+    if _prev_xdg is not None:
+        os.environ["XDG_DATA_HOME"] = _prev_xdg
+assert w.bridge_install_btn is not None, "pulsante ponte autonomo mancante"
+
 print(f"   versione {__version__} — interfaccia OK")
 EOF
 

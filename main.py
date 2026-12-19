@@ -50,6 +50,11 @@ class _PushResult(QObject):
     done = Signal(object)
 
 
+class _BridgeResult(QObject):
+    """Ponte thread→GUI per l'esito dell'installazione del ponte autonomo."""
+    done = Signal(object)
+
+
 def _asset_path(name: str) -> str:
     """Percorso di una risorsa, sia in sviluppo sia nel pacchetto PyInstaller."""
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
@@ -140,6 +145,8 @@ class MainWindow(QMainWindow):
         self.push_notifier = PushNotifier()
         self.push_bridge = _PushResult(self)
         self.push_bridge.done.connect(self._on_push_test_result)
+        self.bridge_bridge = _BridgeResult(self)
+        self.bridge_bridge.done.connect(self._on_bridge_install_result)
 
         # Sorgente dati: "cluster" (Spothole), "wsjtx" (UDP locale) o "pskr"
         self.data_source = "cluster"
@@ -724,6 +731,28 @@ class MainWindow(QMainWindow):
         self.relay_edit.setText(QSettings().value(
             "source/relay_targets", "", type=str))
         form.addRow("Inoltra a:", self.relay_edit)
+
+        bridge_row = QWidget()
+        bridge_layout = QHBoxLayout(bridge_row)
+        bridge_layout.setContentsMargins(0, 0, 0, 0)
+        bridge_layout.addWidget(QLabel("Ponte autonomo:"))
+        self.bridge_install_btn = QPushButton("Installa ponte autonomo…")
+        self.bridge_install_btn.setToolTip(
+            "Installa un piccolo ponte UDP indipendente da questa app "
+            "(servizio di sistema su Linux, avvio automatico su Windows):\n"
+            "il fine QSO di WSJT-X arriva a WavelogGate anche con "
+            "DX Cluster Map chiusa.")
+        self.bridge_install_btn.clicked.connect(self._install_bridge)
+        bridge_layout.addWidget(self.bridge_install_btn)
+        bridge_layout.addStretch(1)
+        form.addRow(bridge_row)
+
+        self.bridge_status_label = QLabel(
+            "Il ponte autonomo inoltra anche a DX Cluster Map chiusa.")
+        self.bridge_status_label.setStyleSheet(
+            "color: #8d9099; font-size: 11px;")
+        self.bridge_status_label.setWordWrap(True)
+        form.addRow(self.bridge_status_label)
 
         # --- Aggiornamenti ---
         form = self._settings_page("aggiornamenti", "Aggiornamenti")
@@ -2055,6 +2084,35 @@ class MainWindow(QMainWindow):
                         {"channel": "chatid", "ok": True, "message": found})
         self.push_bridge.done.emit(
             {"channel": "result", "ok": True, "message": " | ".join(messages)})
+
+    # ---------- Installazione ponte autonomo (Impostazioni → Sorgenti) ----------
+    def _install_bridge(self):
+        self.bridge_install_btn.setEnabled(False)
+        self.bridge_status_label.setText("Installazione del ponte in corso…")
+        self.bridge_status_label.setStyleSheet(
+            "color: #8d9099; font-size: 11px;")
+        threading.Thread(target=self._bridge_install_worker,
+                         daemon=True).start()
+
+    def _bridge_install_worker(self):
+        try:
+            from bridge_install import install_bridge
+            ok, msg = install_bridge()
+        except Exception as exc:  # noqa: BLE001
+            ok, msg = False, f"errore di installazione: {exc}"
+        self.bridge_bridge.done.emit({"ok": ok, "message": msg})
+
+    def _on_bridge_install_result(self, result):
+        self.bridge_install_btn.setEnabled(True)
+        msg = result.get("message", "")
+        ok = bool(result.get("ok"))
+        self.bridge_status_label.setText(msg)
+        self.bridge_status_label.setStyleSheet(
+            "color: #2e9e8b; font-size: 11px;" if ok
+            else "color: #d9534f; font-size: 11px;")
+        self.statusBar().showMessage(msg, 8000)
+        if ok:
+            log.info("Ponte autonomo installato: %s", msg)
 
     def _on_push_test_result(self, result):
         if result.get("channel") == "chatid":

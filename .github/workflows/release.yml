@@ -42,6 +42,13 @@ jobs:
         run: python packaging/fetch_voice.py
       - name: Compila con PyInstaller
         run: pyinstaller dxcluster_map.spec --noconfirm
+      - name: Compila il ponte UDP autonomo
+        shell: pwsh
+        run: |
+          pyinstaller --onefile --name dxcm-bridge --noconfirm udp_bridge.py
+          Copy-Item dist\dxcm-bridge.exe dist\DXClusterMap\dxcm-bridge.exe
+          & dist\DXClusterMap\dxcm-bridge.exe --help
+          Write-Host "Ponte UDP autonomo incluso nel pacchetto"
       - name: Smoke test del pacchetto
         shell: pwsh
         run: |

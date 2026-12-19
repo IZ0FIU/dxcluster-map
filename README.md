@@ -83,11 +83,14 @@ python3 -m venv .venv
   `127.0.0.1:2238`; il ponte resta attivo in ogni modalità di
   visualizzazione, così il fine QSO registrato da WSJT-X arriva al log
   anche guardando il Cluster. Per renderlo **indipendente dall'app**
-  (il log funziona anche a DX Cluster Map chiusa), installa il ponte
-  autonomo come servizio: `./packaging/install_bridge.sh` — un piccolo
-  demone (`udp_bridge.py`, sola libreria standard) in ascolto sulla 2237
-  che inoltra a WavelogGate (2238) e una copia a DX Cluster Map (2240);
-  i Reply viaggiano sulla sua porta di controllo (2241)
+  (il log funziona anche a DX Cluster Map chiusa), usa il pulsante
+  **Installa ponte autonomo** in *Impostazioni → Sorgenti* (Linux:
+  servizio systemd o autostart; Windows: avvio automatico) oppure, dai
+  sorgenti, `./packaging/install_bridge.sh`: un piccolo demone
+  (`udp_bridge.py`, sola libreria standard) in ascolto sulla 2237 che
+  inoltra a WavelogGate (2238) e una copia a DX Cluster Map (2240);
+  i Reply viaggiano sulla sua porta di controllo (2241). Nei pacchetti
+  scaricabili il ponte è incluso e il pulsante lo installa da lì
 - **Satelliti** — circa 100 satelliti radioamatoriali con posizione in tempo
   reale, etichetta e traiettoria orbitale (clic sul marker); cache TLE su disco
   per 24 ore
