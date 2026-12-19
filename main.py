@@ -2595,8 +2595,13 @@ class MainWindow(QMainWindow):
     def _start_wsjtx_listener(self):
         port = self.port_spin.value()
         targets = self._parse_relay_targets(self.relay_edit.text())
+        settings = QSettings()
         self.wsjtx_listener = WSJTXListener(
-            port, relay_targets=targets, my_call=self._my_callsign())
+            port, relay_targets=targets, my_call=self._my_callsign(),
+            display_port=settings.value("source/wsjtx_display_port", 2240,
+                                        type=int),
+            bridge_port=settings.value("source/wsjtx_bridge_port", 2241,
+                                       type=int))
         if targets:
             log.info("Ponte UDP: inoltro verso %s", ", ".join(f"{h}:{p}" for h, p in targets))
         self.wsjtx_listener.decode_received.connect(self._on_wsjtx_decode)

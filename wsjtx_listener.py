@@ -137,7 +137,8 @@ class WSJTXListener(QObject):
     DEFAULT_PORT = 2238
 
     def __init__(self, port: int = DEFAULT_PORT, relay_targets=None,
-                 my_call: str = ""):
+                 my_call: str = "", display_port: int = 0,
+                 bridge_port: int = 0):
         super().__init__()
         self.dial_hz = None
         self.dx_call = ""
@@ -160,9 +161,28 @@ class WSJTXListener(QObject):
         # dei datagrammi ricevuti, non alla nostra porta di ascolto.
         self._peer_host = "127.0.0.1"
         self._peer_port = 0
+        # Copia vista dal ponte autonomo (udp_bridge.py): se attiva, i
+        # Reply vanno alla sua porta di controllo, che li inoltra a WSJT-X.
+        self._via_bridge = False
+        self._bridge_port = int(bridge_port or 0)
+        self._display_socket = None
+        if display_port:
+            self._display_socket = QUdpSocket(self)
+            self._display_socket.readyRead.connect(
+                lambda: self._read_ready(self._display_socket, relay=False,
+                                         peer_update=False))
+            if self._display_socket.bind(
+                    QHostAddress.AnyIPv4, int(display_port),
+                    QAbstractSocket.BindFlag.ShareAddress
+                    | QAbstractSocket.BindFlag.ReuseAddressHint):
+                log.info("Copia vista dal ponte su UDP :%d", int(display_port))
+            else:
+                log.debug("Socket copia vista :%d non avviato", int(display_port))
+                self._display_socket = None
 
         self.socket = QUdpSocket(self)
-        self.socket.readyRead.connect(self._read_ready)
+        self.socket.readyRead.connect(
+            lambda: self._read_ready(self.socket, relay=True, peer_update=True))
         ok = self.socket.bind(
             QHostAddress.AnyIPv4, port,
             QAbstractSocket.BindFlag.ShareAddress | QAbstractSocket.BindFlag.ReuseAddressHint
@@ -181,36 +201,49 @@ class WSJTXListener(QObject):
 
     def stop(self):
         self.socket.close()
+        if self._display_socket is not None:
+            self._display_socket.close()
 
     def send_reply(self, spot, mode_override=None) -> bool:
         """Invia a WSJT-X il Reply per questa decodifica (come doppio clic).
 
-        Il datagramma va alla porta effimera da cui WSJT-X ci ha inviato
-        le decodifiche (MessageClient usa una porta effimera), non alla
-        nostra porta di ascolto. WSJT-X imposta il bersaglio della QSO;
-        la trasmissione resta comandata dai suoi controlli (Enable Tx)."""
+        Destinazione: la porta effimera da cui WSJT-X ci ha inviato le
+        decodifiche (MessageClient usa una porta effimera). Se le decodifiche
+        arrivano solo come copia dal ponte autonomo, il Reply va alla sua
+        porta di controllo, che lo inoltra a WSJT-X. La trasmissione resta
+        comandata dai controlli di WSJT-X (Enable Tx)."""
         if spot is None or not getattr(spot, "can_reply", False):
             return False
         data = build_reply_datagram(spot, mode_override)
-        host = self._peer_host or "127.0.0.1"
-        port = self._peer_port or self.port
+        if self._peer_port:
+            host, port = self._peer_host, self._peer_port
+        elif self._via_bridge and self._bridge_port:
+            host, port = "127.0.0.1", self._bridge_port
+        else:
+            host, port = self._peer_host or "127.0.0.1", self.port
         written = self._reply_socket.writeDatagram(
             data, QHostAddress(host), port)
         return written == len(data)
 
     # ---------- ricezione ----------
-    def _read_ready(self):
-        while self.socket.hasPendingDatagrams():
-            size = self.socket.pendingDatagramSize()
+    def _read_ready(self, sock=None, relay=True, peer_update=True):
+        sock = sock if sock is not None else self.socket
+        is_display = sock is not self.socket
+        while sock.hasPendingDatagrams():
+            size = sock.pendingDatagramSize()
             if size <= 0:
                 break
-            data, host, port = self.socket.readDatagram(size)
+            data, host, port = sock.readDatagram(size)
             self.datagram_count += 1
             raw = bytes(data)
-            if len(raw) >= 4 and raw[:4] == struct.pack(">I", MAGIC):
+            if is_display:
+                self._via_bridge = True
+            elif peer_update and len(raw) >= 4 \
+                    and raw[:4] == struct.pack(">I", MAGIC):
                 self._peer_host = host.toString()
                 self._peer_port = int(port)
-            self._relay(raw)
+            if relay:
+                self._relay(raw)
             # readDatagram ritorna un QByteArray PySide: convertiamolo in bytes
             try:
                 self._parse(raw)

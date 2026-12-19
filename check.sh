@@ -681,6 +681,82 @@ assert w.source_status_label.text() == _prev_label, \
 w.data_source = _prev_ds
 w._apply_filter()
 
+# Ponte autonomo udp_bridge.py come processo separato: inoltra i datagrammi
+# WSJT-X a WavelogGate e alla vista, e i Reply alla porta effimera WSJT-X.
+import socket as _sock
+import subprocess as _subprocess
+
+
+def _free_port():
+    _s = _sock.socket(_sock.AF_INET, _sock.SOCK_DGRAM)
+    _s.bind(("127.0.0.1", 0))
+    _p = _s.getsockname()[1]
+    _s.close()
+    return _p
+
+
+_p_listen, _p_wlg, _p_disp, _p_ctrl = (_free_port(), _free_port(),
+                                      _free_port(), _free_port())
+_rx_wlg = _sock.socket(_sock.AF_INET, _sock.SOCK_DGRAM)
+_rx_wlg.bind(("127.0.0.1", _p_wlg))
+_rx_wlg.settimeout(3)
+_rx_disp = _sock.socket(_sock.AF_INET, _sock.SOCK_DGRAM)
+_rx_disp.bind(("127.0.0.1", _p_disp))
+_rx_disp.settimeout(3)
+_tx = _sock.socket(_sock.AF_INET, _sock.SOCK_DGRAM)
+_tx.bind(("127.0.0.1", 0))
+_tx.settimeout(3)
+_bridge = _subprocess.Popen(
+    [sys.executable, "udp_bridge.py", "--listen", str(_p_listen),
+     "--waveloggate", f"127.0.0.1:{_p_wlg}", "--display",
+     f"127.0.0.1:{_p_disp}", "--control", str(_p_ctrl)],
+    stdout=_subprocess.PIPE, stderr=_subprocess.STDOUT, text=True)
+try:
+    _time.sleep(0.7)
+    assert _bridge.poll() is None, "udp_bridge non avviato"
+    _tx.sendto(_logged, ("127.0.0.1", _p_listen))
+    assert _rx_wlg.recvfrom(65536)[0] == _logged, \
+        "ponte: WavelogGate non ha ricevuto il datagramma"
+    assert _rx_disp.recvfrom(65536)[0] == _logged, \
+        "ponte: copia vista non ricevuta"
+    _tx.sendto(_reply_bytes, ("127.0.0.1", _p_ctrl))
+    assert _tx.recvfrom(65536)[0] == _reply_bytes, \
+        "ponte: Reply non rimandato al mittente WSJT-X"
+finally:
+    _bridge.terminate()
+    try:
+        _bridge.wait(timeout=5)
+    except Exception:
+        _bridge.kill()
+    _rx_wlg.close(); _rx_disp.close(); _tx.close()
+
+# Socket vista nel listener: copia dal ponte accettata senza aggiornare
+# il peer WSJT-X; il Reply va allora alla porta di controllo del ponte.
+_disp_port = _free_port()
+_listener2 = _WL(port=0, my_call="IZ0FIU", display_port=_disp_port,
+                 bridge_port=2241)
+_listener2.dial_hz = 14_074_000
+_listener2.tx_mode = "FT8"
+_listener2.de_call = "IZ0FIU"
+_got2 = []
+_listener2.decode_received.connect(_got2.append)
+_sender2 = _QUdp()
+_sender2.writeDatagram(bytes(_decode), _QHAddr("127.0.0.1"), _disp_port)
+_deadline = _time.time() + 4
+while _time.time() < _deadline and not _got2:
+    app.processEvents()
+    _time.sleep(0.02)
+assert _got2 and _got2[0].can_reply, "copia vista dal ponte non analizzata"
+assert _listener2._via_bridge is True, "via_bridge non impostato"
+assert _listener2._peer_port == 0, "peer aggiornato dalla copia vista"
+_fake_udp2 = _FakeUdp()
+_listener2._reply_socket = _fake_udp2
+assert _listener2.send_reply(_got2[0]) is True, "Reply via ponte fallito"
+assert _fake_udp2.sent and _fake_udp2.sent[0][1] == 2241, \
+    "Reply non diretto alla porta di controllo del ponte"
+_listener2.stop()
+_sender2.close()
+
 print(f"   versione {__version__} — interfaccia OK")
 EOF
 
