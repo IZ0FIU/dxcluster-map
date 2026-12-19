@@ -483,6 +483,7 @@ _xs = _xp._to_spot({
     "activity_refs": [{"id": "US-2934", "name": "Burgess Falls State Park"}],
 })
 assert _xs is not None and _xs.source == "pota", "fonte POTA errata"
+_xs.timestamp = _dt.now(_tz.utc)  # campione fresco (niente filtro "solo nuovi")
 assert _xs.freq_khz == 14045.0 and _xs.lat == 36.0441, "spot POTA errato"
 assert "US-2934" in _xs.comment, "riferimento parco assente nel commento"
 assert _xs.timestamp.year == 2026, "timestamp xOTA errato"
@@ -496,12 +497,15 @@ for _cb in w.band_checkboxes.values():
     _cb.blockSignals(False)
 w.data_source = "pota"
 w.current_continent = "EU"
+_prev_mode_x = w.current_mode
+w.current_mode = None  # il profilo può avere un filtro modo salvato
 w.all_spots = [_xs]
 assert _xs in w._current_filtered_view(), \
     "spot POTA nascosto dal filtro continente"
 w.all_spots = _prev_all
 w.data_source = _prev_src
 w.current_continent = _prev_continent or None
+w.current_mode = _prev_mode_x
 for _n, _v in _prev_bands2.items():
     w.band_checkboxes[_n].blockSignals(True)
     w.band_checkboxes[_n].setChecked(_v)
@@ -625,6 +629,57 @@ try:
     assert w._reply_wsjtx(_rspot) is True, "Reply da dettaglio fallito"
 finally:
     w.wsjtx_listener = _prev_listener
+
+# Ponte UDP sempre attivo: il listener inoltra i datagrammi (anche a fine
+# QSO) ai destinatari configurati, e in modalità Cluster li ascolta senza
+# mostrarli. Isolato su porte effimere, nessun traffico reale.
+from PySide6.QtNetwork import QUdpSocket as _QUdp, QHostAddress as _QHAddr
+_recv = _QUdp()
+_recv.bind(_QHAddr("127.0.0.1"), 0)
+_recv_port = _recv.localPort()
+_relay_listener = _WL(port=0, relay_targets=[("127.0.0.1", _recv_port)])
+_logged = (_struct.pack(">III", 0xADBCCBDA, 3, 12) + _qs("WSJT-X")
+           + _qs("<call:7>IZ0FIU<eor>"))
+_sender = _QUdp()
+_sender.writeDatagram(_logged, _QHAddr("127.0.0.1"),
+                      _relay_listener.socket.localPort())
+_deadline = _time.time() + 4
+while _time.time() < _deadline and not _recv.hasPendingDatagrams():
+    app.processEvents()
+    _time.sleep(0.02)
+assert _recv.hasPendingDatagrams(), "datagramma non inoltrato dal ponte"
+_got_bytes = bytes(_recv.receiveDatagram().data())
+assert _got_bytes == _logged, "datagramma inoltrato diverso dall'originale"
+_relay_listener.stop()
+_recv.close()
+_sender.close()
+
+_prev_ds = w.data_source
+_prev_label = w.source_status_label.text()
+_starts = []
+_orig_start = w._start_wsjtx_listener
+_orig_refresh = w.refresh
+w._start_wsjtx_listener = lambda: _starts.append(1)
+w.refresh = lambda: None
+try:
+    w._activate_source("cluster")
+    assert len(_starts) == 1, "listener non avviato in modalità Cluster"
+    w._activate_source("pota")
+    assert len(_starts) == 2, "listener non avviato in modalità POTA"
+finally:
+    w._start_wsjtx_listener = _orig_start
+    w.refresh = _orig_refresh
+w.data_source = "cluster"
+_before_spots = list(w.all_spots)
+w._on_wsjtx_decode(_rspot)
+assert list(w.all_spots) == _before_spots, \
+    "decodifica mostrata fuori dalla vista WSJT-X"
+w.source_status_label.setText(_prev_label)
+w._on_wsjtx_status({"dial_hz": 14_074_000, "dx_call": "TEST1X"})
+assert w.source_status_label.text() == _prev_label, \
+    "etichetta sorgente sovrascritta fuori dalla vista WSJT-X"
+w.data_source = _prev_ds
+w._apply_filter()
 
 print(f"   versione {__version__} — interfaccia OK")
 EOF

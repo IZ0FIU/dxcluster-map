@@ -2352,12 +2352,15 @@ class MainWindow(QMainWindow):
                 f"— cambio sorgente: {labels.get(source, source)} —"))
             self._source_switches = self._source_switches[-5:]
         self.data_source = source
-        # Ferma tutto ciò che non è la sorgente scelta
+        # Ferma il timer della sorgente precedente
         if hasattr(self, "timer"):
             self.timer.stop()
         self._stop_wsjtx_listener()
+        # Il listener UDP resta comunque attivo in ogni modalità: serve al
+        # ponte verso WavelogGate (fine QSO incluso). Le decodifiche sono
+        # solo mostrate quando la sorgente visualizzata è WSJT-X.
+        self._start_wsjtx_listener()
         if self.data_source == "wsjtx":
-            self._start_wsjtx_listener()
             self.source_status_label.setText(
                 f"WSJT-X in ascolto su UDP :{self.port_spin.value()} — in attesa di decodifiche…"
             )
@@ -2449,10 +2452,11 @@ class MainWindow(QMainWindow):
 
     def _on_relay_changed(self):
         QSettings().setValue("source/relay_targets", self.relay_edit.text().strip())
-        # Riavvia il listener per applicare i nuovi destinatari
+        # Riavvia il listener per applicare i nuovi destinatari (il ponte è
+        # attivo in ogni modalità di visualizzazione)
+        self._stop_wsjtx_listener()
+        self._start_wsjtx_listener()
         if self.data_source == "wsjtx":
-            self._stop_wsjtx_listener()
-            self._start_wsjtx_listener()
             self.source_status_label.setText(
                 f"WSJT-X in ascolto su UDP :{self.port_spin.value()} — in attesa di decodifiche…"
             )
@@ -2614,27 +2618,35 @@ class MainWindow(QMainWindow):
 
     def _on_wsjtx_port_changed(self, value):
         QSettings().setValue("source/wsjtx_port", value)
-        # Riavvia il listener se siamo in modalità WSJT-X
+        # Riavvia il listener (sempre attivo, anche fuori dalla vista WSJT-X)
+        self._stop_wsjtx_listener()
+        self._start_wsjtx_listener()
         if self.data_source == "wsjtx":
-            self._stop_wsjtx_listener()
-            self._start_wsjtx_listener()
             self.source_status_label.setText(
                 f"WSJT-X in ascolto su UDP :{value} — in attesa di decodifiche…"
             )
 
     def _on_wsjtx_listening(self, ok, err=""):
         if ok:
-            self.source_status_label.setStyleSheet("color: #888; font-size: 11px;")
-            self.source_status_label.setText(
-                f"WSJT-X in ascolto su UDP :{self.port_spin.value()} — in attesa di decodifiche…"
-            )
-        else:
+            if self.data_source == "wsjtx":
+                self.source_status_label.setStyleSheet("color: #888; font-size: 11px;")
+                self.source_status_label.setText(
+                    f"WSJT-X in ascolto su UDP :{self.port_spin.value()} — in attesa di decodifiche…"
+                )
+            return
+        log.warning("Listener UDP non avviato: %s", err)
+        if self.data_source == "wsjtx":
             self.source_status_label.setStyleSheet("color: #dc3545; font-size: 11px; font-weight: bold;")
             self.source_status_label.setText(
                 f"❌ Porta UDP {self.port_spin.value()} occupata da un altro programma "
                 f"({err}). Chiudi l'altro programma oppure cambia porta qui e in WSJT-X "
                 f"(Settings > Reporting > UDP Server)."
             )
+        else:
+            # Fuori dalla vista WSJT-X l'errore riguarda il ponte (log QSO)
+            self.statusBar().showMessage(
+                f"❌ Ponte UDP non attivo: porta {self.port_spin.value()} occupata ({err})",
+                8000)
 
     # ---------- Aggiornamento differito della lista (burst WSJT-X) ----------
     def _schedule_filter_refresh(self):
@@ -2650,7 +2662,13 @@ class MainWindow(QMainWindow):
         self._apply_filter()
 
     def _on_wsjtx_decode(self, spot):
-        """Nuova decodifica FT8/FT4/JT... via UDP (41)."""
+        """Nuova decodifica FT8/FT4/JT... via UDP (41).
+
+        Fuori dalla vista WSJT-X la decodifica è ignorata ai fini della
+        lista: il listener resta attivo solo per inoltrare i datagrammi
+        (ponte verso WavelogGate), fine QSO incluso."""
+        if getattr(self, "data_source", "cluster") != "wsjtx":
+            return
         self._prune_spots()
         if len(self.all_spots) >= self.MAX_SPOTS_IN_MEMORY:
             self.all_spots.sort(key=lambda s: s.timestamp, reverse=True)
@@ -2669,6 +2687,8 @@ class MainWindow(QMainWindow):
 
     def _on_wsjtx_status(self, info):
         self.wsjtx_last_status = info
+        if getattr(self, "data_source", "cluster") != "wsjtx":
+            return  # etichetta riservata alla vista WSJT-X
         dial = info.get("dial_hz")
         parts = [f"WSJT-X in ascolto su UDP :{self.port_spin.value()}"]
         if dial:

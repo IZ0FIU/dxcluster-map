@@ -80,7 +80,9 @@ python3 -m venv .venv
   filtri banda/continente del cluster
 - **Ponte UDP** — inoltro byte-per-byte dei datagrammi WSJT-X ad altri
   programmi (es. WavelogGate) su una porta separata, per default
-  `127.0.0.1:2238`
+  `127.0.0.1:2238`; il ponte resta attivo in ogni modalità di
+  visualizzazione, così il fine QSO registrato da WSJT-X arriva al log
+  anche guardando il Cluster
 - **Satelliti** — circa 100 satelliti radioamatoriali con posizione in tempo
   reale, etichetta e traiettoria orbitale (clic sul marker); cache TLE su disco
   per 24 ore
